@@ -1,0 +1,27 @@
+Device log from one iPhone (iOS 27.3) with logging added, 2026-12-09 14:37 to 2026-12-10 10:03.
+Host ids replaced with host-A / host-B. Message text and paths are not included.
+
+Measure: for every app resume after 30 s or more away on host-A (peer.step "resume" with "renew Signal" or "recover ICE"),
+the time from the resume line to the first peer.req line on the same host, in ms.
+
+Before the change (resumes before 2026-12-09 23:11), n=81 resumes:
+  under 200 ms: 41    200-999 ms: 12    1000 ms or more: 28    2000 ms or more: 13    max 6355
+  slowest eight: 2158 2677 2740 2831 2832 2857 3132 6355
+  example: "away 31 s, renew Signal" at 2026-12-09 15:25:24 -> first request 6355 ms (rtt 6322, GET /v1/compatibility)
+
+After the change (resumes from 2026-12-09 23:11), n=29 resumes (mixed, includes 12/10 morning with more builds):
+  under 200 ms: 12    200-999 ms: 14 (all 14 are 695-920 ms)    1000 ms or more: 3 (1337, 1729, 2721)
+  The 700-920 ms group are resumes where the watchdog fired and replaced the connection (800 ms wait plus reconnect).
+
+Watchdog lines (host-A unless noted), the change firing:
+  2026-12-09 23:11:23  peer.step {"host":"host-A","step":"resume","detail":"no host data in 800 ms, replace connection"}
+  2026-12-09 23:20:35  same
+  2026-12-10 08:42:42, 08:47:07, 08:54:28 (also host-B), 08:55:39, 08:57:25, 08:59:07, 09:11:11, 09:13:33, 09:16:13,
+  09:17:41, 09:18:56, 09:21:01, 09:24:59, 09:30:06  same
+
+Limits:
+- One phone, one user. Not a controlled A/B. The "before" and "after" resumes differ in time of day, network and server load.
+- The watchdog adds an 800 ms floor to the affected resumes: it replaces a 1.5-6 s stall with a fixed wait plus a fresh connection.
+- Three "after" resumes still took 1.3-2.7 s. I did not check whether they were watchdog cases.
+- I did not verify from the phone log that the watchdog never replaced a healthy connection. In a simulator run of the 800 ms build,
+  3 resumes got a first response in 0.02-0.06 s with no replacement; a forced stall reconnected in 1.33 s.

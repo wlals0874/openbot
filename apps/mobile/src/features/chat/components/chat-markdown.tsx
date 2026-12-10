@@ -19,7 +19,7 @@ import FileText from "lucide-react-native/icons/file-text";
 import Globe from "lucide-react-native/icons/globe";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type ColorValue,
   Platform,
@@ -724,6 +724,8 @@ function ListParagraph({ tokens, presentation }: { tokens: Token[]; presentation
   );
 }
 
+// More new words than this in one render count as a burst, not as word-by-word playback.
+const FLUSH_BURST_WORDS = 24;
 const TABLE_COLUMN_MIN_WIDTH = 56;
 const TABLE_COLUMN_MAX_WIDTH = 240;
 const TABLE_CELL_PADDING = 24;
@@ -1238,12 +1240,23 @@ export const ChatMarkdown = memo(function ChatMarkdown({
     () => (finished ? finishedReplyReveal(tokens) : createReplyReveal(tokens)),
     [tokens, finished],
   );
-  const { tokens: visibleTokens, playing } = useReplyPlayback(reveal, playback);
+  const { tokens: visibleTokens, playing, flushing, shown: shownWords } = useReplyPlayback(reveal, playback);
+  // A flush or an instant finish adds many words at once. Fading each of them in leaves list numbers next to blank
+  // lines for a moment. Once a reply took this path, its fade stays off until the reply ends: turning it back on
+  // would remount the tail and fade the visible text in again from blank.
+  const lastShownWords = useRef(shownWords);
+  const burstSeen = useRef(false);
+  if (!(streaming || playing)) burstSeen.current = false;
+  else if (flushing || shownWords - lastShownWords.current > FLUSH_BURST_WORDS) burstSeen.current = true;
+  const burst = burstSeen.current;
+  useLayoutEffect(() => {
+    lastShownWords.current = shownWords;
+  });
   const themeForeground = useThemeColor("foreground");
   const textColor = String(useCSSVariable("--openbot-text-primary"));
   const chipBackground = tone?.chip ?? withAlpha(textColor, "14");
   const codeColor = tone?.foreground ?? themeForeground;
-  const animateTail = (streaming || playing) && animationEnabled && textReveal;
+  const animateTail = (streaming || playing) && animationEnabled && textReveal && !burst;
   const presentation = useMemo<TextPresentation>(
     () => ({
       selectable,

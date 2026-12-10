@@ -1,0 +1,37 @@
+chat.offsetJump lines within 1.5 s after chat.sendScroll (ms after send). Keyboard open, tap send. iOS simulator.
+
+== before-1
++0 chat.sendScroll {"animated":true,"activity":false}
++69 chat.offsetJump {"from":11594,"to":11283,"content":12055,"contentBefore":12055,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++167 chat.offsetJump {"from":11446,"to":11488,"content":12055,"contentBefore":12055,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++183 chat.offsetJump {"from":11488,"to":11531,"content":12055,"contentBefore":12055,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++199 chat.offsetJump {"from":11531,"to":11574,"content":12055,"contentBefore":12055,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++216 chat.offsetJump {"from":11574,"to":11615,"content":12055,"contentBefore":12055,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
+
+== before-2
++0 chat.sendScroll {"animated":true,"activity":false}
++52 chat.offsetJump {"from":14219,"to":13908,"content":14680,"contentBefore":14680,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++184 chat.offsetJump {"from":14071,"to":14113,"content":14680,"contentBefore":14680,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++198 chat.offsetJump {"from":14113,"to":14156,"content":14680,"contentBefore":14680,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++214 chat.offsetJump {"from":14156,"to":14199,"content":14680,"contentBefore":14680,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++231 chat.offsetJump {"from":14199,"to":14241,"content":14680,"contentBefore":14680,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
+
+== before-3
++0 chat.sendScroll {"animated":true,"activity":false}
++51 chat.offsetJump {"from":16845,"to":16534,"content":17306,"contentBefore":17306,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++161 chat.offsetJump {"from":16697,"to":16739,"content":17306,"contentBefore":17306,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++178 chat.offsetJump {"from":16739,"to":16782,"content":17306,"contentBefore":17306,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++193 chat.offsetJump {"from":16782,"to":16825,"content":17306,"contentBefore":17306,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
++210 chat.offsetJump {"from":16825,"to":16866,"content":17306,"contentBefore":17306,"endSpace":598,"endSpaceBefore":598,"kbHeight":0,"viewport":874}
+
+== after-1
++0 chat.sendScroll {"animated":true,"activity":false}
+(no chat.offsetJump)
+
+== after-2
++0 chat.sendScroll {"animated":true,"activity":false}
+(no chat.offsetJump)
+
+== after-3
++0 chat.sendScroll {"animated":true,"activity":false}
+(no chat.offsetJump)

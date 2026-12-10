@@ -1,0 +1,16 @@
+Device log lines from one iPhone (iOS 27.3), local build, logging added. Only numeric chat.openAt fields are kept.
+Units are points. fromEnd = distance from the list end after the chat opened.
+
+== Original behavior (main 9d3da740, all local fix switches off), 2026-12-10 10:03
+{"index":37,"unread":true,"fits":false,"result":"unread","scroll":13110,"content":14142,"viewport":874,"fromEnd":158,"unreadFromEnd":0}
+{"index":39,"unread":true,"fits":false,"result":"unread","scroll":11398,"content":12430,"viewport":874,"fromEnd":158,"unreadFromEnd":0}
+Both opens left the list 158 pt above the end (empty space under the NEW divider, down-arrow button on). 2 of 2 times.
+
+== With the change, 2026-12-09 (build with the change always on)
+Unread block fits on screen -> lands at the end:
+{"index":59,"unread":true,"fits":true,"result":"end","scroll":10162,"content":11036,"viewport":874,"fromEnd":0,"unreadFromEnd":593}
+Unread block taller than the screen -> still opens at the first unread row (unchanged behavior):
+{"index":69,"unread":true,"fits":false,"result":"unread","scroll":11532,"content":12564,"viewport":874,"fromEnd":158,"unreadFromEnd":623}
+
+Limits: one device, few samples, not a controlled A/B (different chats, different days). The "fits" field in the
+original-behavior lines comes from the logging added in the local build.

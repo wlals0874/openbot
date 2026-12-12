@@ -12,7 +12,6 @@ import {
 import { Text, type TextStyle } from "react-native";
 import Animated, {
   cancelAnimation,
-  Easing,
   interpolateColor,
   ReduceMotion,
   useAnimatedStyle,
@@ -21,13 +20,14 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { isAndroid } from "@/shared/lib/platform";
+import { CHAT_EASE_OUT, CHAT_MOTION } from "../model/chat-motion-tokens";
 import { createStreamRevealPool, streamRevealWindow } from "../model/stream-reveal-pool";
 import { CHAT_TEXT_STYLES, type ChatTextType } from "./chat-text-styles";
 
 const RevealContext = createContext<ReturnType<typeof createStreamRevealPool> | null>(null);
 const REVEAL_TIMING = {
-  duration: 150,
-  easing: Easing.bezier(0.23, 1, 0.32, 1),
+  duration: CHAT_MOTION.streamGrow,
+  easing: CHAT_EASE_OUT,
   reduceMotion: ReduceMotion.System,
 };
 const WORD_FADE = !isAndroid;

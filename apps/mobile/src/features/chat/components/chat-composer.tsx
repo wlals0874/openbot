@@ -281,6 +281,8 @@ export const ChatComposer = memo(function ChatComposer({
   const tagSuggestions = [...referenceSuggestions, ...skillSuggestions];
   const hasDraft = Boolean(draft.trim()) || files.length > 0;
   const inputRef = useRef<TextInputInstance>(null);
+  const keyboardKeeperRef = useRef<TextInputInstance>(null);
+  const keepsKeyboard = keepsKeyboardOnSend && isIOS;
   const isFocused = useIsFocused();
   const latestTextRef = useRef(draft);
   const [sendGate] = useState(createComposerSendGate);
@@ -725,10 +727,15 @@ export const ChatComposer = memo(function ChatComposer({
     }
     onPromptSuggestionUsed?.();
     if (fieldFocused) {
-      // Blurring commits a half-typed Korean syllable, which the gate then drops; focusing again in
-      // the same tick keeps the keyboard up for the next message.
-      input?.blur();
-      if (keepsKeyboardOnSend && !leaveAfterSend.current) input?.focus();
+      // Leaving the field commits a half-typed Korean syllable, which the gate then drops. To keep the
+      // keyboard up, focus moves to a hidden field and straight back: iOS ignores a blur and focus of
+      // the same field in one tick and closes the keyboard.
+      if (keepsKeyboard && !leaveAfterSend.current) {
+        keyboardKeeperRef.current?.focus();
+        input?.focus();
+      } else {
+        input?.blur();
+      }
     }
     return accepted;
   }
@@ -1053,6 +1060,17 @@ export const ChatComposer = memo(function ChatComposer({
                 <Animated.View
                   style={[{ position: "absolute", left: FIELD_INSET, right: FIELD_INSET, bottom: 0 }, fieldSlideStyle]}
                 >
+                  {keepsKeyboard ? (
+                    <TextInput
+                      ref={keyboardKeeperRef}
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
+                      autoCorrect
+                      caretHidden
+                      pointerEvents="none"
+                      style={{ position: "absolute", top: 0, left: 0, width: 1, height: 1, opacity: 0 }}
+                    />
+                  ) : null}
                   <ComposerPasteTarget onPasteFiles={pasteFiles} onSubmitKey={submitKey}>
                     <TextInput
                       ref={inputRef}

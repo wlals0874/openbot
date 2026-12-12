@@ -4,7 +4,6 @@ import { Keyboard, type LayoutChangeEvent, type NativeScrollEvent } from "react-
 import { useKeyboardHandler } from "react-native-keyboard-controller";
 import {
   cancelAnimation,
-  Easing,
   ReduceMotion,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -63,20 +62,17 @@ export function useChatMotion(
     {
       onStart: (event) => {
         "worklet";
+        cancelAnimation(keyboardHeight);
+        cancelAnimation(keyboardProgress);
         if (event.height > 0) {
-          cancelAnimation(keyboardHeight);
-          cancelAnimation(keyboardProgress);
           keyboardDismissed.set(false);
-        } else {
+        } else if (event.duration <= 0) {
           keyboardDismissed.set(true);
-          const timing = {
-            duration: Math.max(0, event.duration),
-            easing: Easing.out(Easing.cubic),
-            reduceMotion: ReduceMotion.System,
-          };
-          keyboardHeight.set(withTiming(0, timing));
-          keyboardProgress.set(withTiming(0, timing));
+          keyboardHeight.set(0);
+          keyboardProgress.set(0);
         }
+        // A closing keyboard is followed frame by frame in onMove, like the list, so the composer
+        // rides down with the chat instead of on a curve of its own.
       },
       onMove: (event) => {
         "worklet";

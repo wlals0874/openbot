@@ -94,6 +94,7 @@ import type { ComposerDictation } from "./use-composer-dictation";
 import { VoiceCallBar } from "./voice-call-bar";
 
 const MAX_INPUT_LINES = 5;
+const COMPOSER_PULL_OFFSET = 16;
 const ROW_CONTROL_INSET = 48;
 const FIELD_INSET = 16;
 const BAR_INSET = 16;
@@ -800,11 +801,13 @@ export const ChatComposer = memo(function ChatComposer({
     () =>
       Gesture.Pan()
         .enabled(!disabled && !focused && !voiceOpen)
-        .activeOffsetY(-16)
-        .failOffsetY(16)
+        .activeOffsetY(-COMPOSER_PULL_OFFSET)
+        .failOffsetY(COMPOSER_PULL_OFFSET)
         .failOffsetX([-24, 24])
         .onEnd((event) => {
-          if (event.translationY < -24 || event.velocityY < -250) scheduleOnRN(focusInput);
+          // The pan only activates after an upward pull, and it cancels the field's own tap,
+          // so focus unless the finger came back below where it started.
+          if (event.translationY < COMPOSER_PULL_OFFSET || event.velocityY < -250) scheduleOnRN(focusInput);
         }),
     [disabled, focused, focusInput, voiceOpen],
   );

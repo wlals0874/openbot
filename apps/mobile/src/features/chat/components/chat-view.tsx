@@ -8,7 +8,6 @@ import { isLiquidGlassAvailable } from "expo-glass-effect";
 import { router, useIsFocused } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import ArrowDown from "lucide-react-native/icons/arrow-down";
 import { type ReactNode, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, useColorScheme, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -24,8 +23,8 @@ import { channelRecipient } from "@/features/channels/model/channel-draft";
 import type { ApprovalDecision } from "@/features/chat/components/chat-approval-card";
 import type { MentionReference, MentionSkill } from "@/features/chat/components/chat-composer";
 import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat-end-pull";
-import { ChatGlassIconButton } from "@/features/chat/components/chat-glass-icon-button";
 import { ChatHeader } from "@/features/chat/components/chat-header";
+import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
 import { ChatSyncStatus } from "@/features/chat/components/chat-sync-status";
 import type { ChatThreadMenu } from "@/features/chat/components/chat-thread-menu";
@@ -1383,17 +1382,17 @@ export function ChatView({
                 {onPullPastEnd !== null ? (
                   <ChatEndPullRing pull={endPull} target={target} leadAgentId={channelLeadAgentId} />
                 ) : null}
-                {!voiceOpen && (detached || !motion.atBottom) && motion.historyVisible && messages.length > 0 ? (
-                  <View className="absolute -top-14 self-center">
-                    <ChatGlassIconButton
-                      accessibilityLabel={t("mobile.chat.scrollToLatest")}
-                      fallbackBackground={fieldBackground}
-                      liquidGlassAvailable={liquidGlassAvailable}
-                      onPress={() => showLatest(true)}
-                    >
-                      <ArrowDown color={String(foreground)} size={22} />
-                    </ChatGlassIconButton>
-                  </View>
+                {!voiceOpen &&
+                (detached || (!motion.atBottom && motion.farFromLatest)) &&
+                motion.historyVisible &&
+                messages.length > 0 ? (
+                  <ChatLatestButton
+                    accessibilityLabel={t("mobile.chat.scrollToLatest")}
+                    color={String(foreground)}
+                    fallbackBackground={fieldBackground}
+                    liquidGlassAvailable={liquidGlassAvailable}
+                    onPress={() => showLatest(true)}
+                  />
                 ) : null}
                 <View style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
                   <ConnectionStatus

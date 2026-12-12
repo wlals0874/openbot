@@ -17,6 +17,7 @@ import { perfMarks } from "@/features/screen-metrics/perf-marks";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import { chatContentIsVisible } from "../model/chat-layout";
+import { LATEST_HIDE_DISTANCE, LATEST_SHOW_DISTANCE } from "../model/chat-motion-tokens";
 
 export const CHAT_ROW_GAP = 10;
 const FOCUS_GAP = 12;
@@ -129,6 +130,8 @@ export function useChatMotion(
   const endSpace = useSharedValue(0);
   const [atLatest, setAtLatest] = useState(false);
   const [atScrollEnd, setAtScrollEnd] = useState(false);
+  const farFromLatestNow = useSharedValue(false);
+  const [farFromLatest, setFarFromLatest] = useState(false);
   const [sendLanding, setSendLanding] = useState(false);
   const landingSend = useRef(0);
   const landedSend = useRef(0);
@@ -426,6 +429,25 @@ export function useChatMotion(
       if (atEnd !== previous) scheduleOnRN(updateAtScrollEnd, atEnd);
     },
   );
+  // The latest button shows once the end is well out of reach and hides only when it is close again.
+  useAnimatedReaction(
+    () =>
+      revealed.get()
+        ? content.get() -
+          scrollOffset.get() -
+          viewport.get() +
+          Math.max(
+            endSpace.get(),
+            composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+          )
+        : 0,
+    (distance) => {
+      const far = farFromLatestNow.get() ? distance > LATEST_HIDE_DISTANCE : distance > LATEST_SHOW_DISTANCE;
+      if (far === farFromLatestNow.get()) return;
+      farFromLatestNow.set(far);
+      scheduleOnRN(setFarFromLatest, far);
+    },
+  );
   useAnimatedReaction(
     () => scrollOffset.get(),
     (y) => {
@@ -606,6 +628,7 @@ export function useChatMotion(
       startsAtEnd: !holdOpening,
       atLatest,
       atBottom: atScrollEnd || (sendLanding && atLatest),
+      farFromLatest,
       userScrolled,
       historyVisible,
       responseVisible,
@@ -647,6 +670,7 @@ export function useChatMotion(
       holdOpening,
       atLatest,
       atScrollEnd,
+      farFromLatest,
       sendLanding,
       userScrolled,
       historyVisible,

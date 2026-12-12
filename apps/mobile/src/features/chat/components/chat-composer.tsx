@@ -69,6 +69,7 @@ import { selectionColorProps } from "@/shared/lib/selection-color";
 import { useText } from "@/shared/lib/text";
 import { END_X, fieldDirectionStyle, layoutDirection, MIRROR_IN_RTL, textDirection } from "@/shared/lib/text-direction";
 import { editMentionDraft, insertMention, mentionDraft, mentionQuery } from "../model/chat-mentions";
+import { CHAT_MOTION } from "../model/chat-motion-tokens";
 import {
   composerField,
   composerFieldParts,
@@ -533,15 +534,19 @@ export const ChatComposer = memo(function ChatComposer({
     );
   }, [stacked, stackedValue, reducedMotion]);
   const fieldHeightValue = useSharedValue(fieldHeight);
+  const lastFieldHeight = useRef(fieldHeight);
   useEffect(() => {
+    // Growing follows typing quickly; shrinking, as after a send, eases down with the list.
+    const shrinks = fieldHeight < lastFieldHeight.current;
+    lastFieldHeight.current = fieldHeight;
     fieldHeightValue.set(
       withTiming(fieldHeight, {
-        duration: shapeDuration,
+        duration: shrinks && !reducedMotion ? CHAT_MOTION.composerResize : shapeDuration,
         easing: SHAPE_EASING_FN,
         reduceMotion: ReduceMotion.System,
       }),
     );
-  }, [fieldHeight, fieldHeightValue, shapeDuration]);
+  }, [fieldHeight, fieldHeightValue, shapeDuration, reducedMotion]);
   const fieldBoxStyle = useAnimatedStyle(() => {
     const voiced = morph.get();
     const height = interpolate(expansion.get(), [0, 1], [restHeight, fieldHeightValue.get()]);

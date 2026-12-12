@@ -110,6 +110,7 @@ import {
   firstChatRowOf,
   indexChatMessages,
 } from "@/features/chat/model/chat-messages";
+import { CHAT_EASE_OUT, CHAT_MOTION } from "@/features/chat/model/chat-motion-tokens";
 import { rememberChatPlace } from "@/features/chat/model/chat-scroll-memory";
 import type { TurnStepsSummary } from "@/features/chat/model/turn-thinking";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
@@ -223,10 +224,10 @@ const USER_MESSAGE_ENTRANCE = FadeInDown.duration(240)
   .easing(Easing.bezier(0.23, 1, 0.32, 1))
   .withInitialValues({ opacity: 0, transform: [{ translateY: 12 }] })
   .reduceMotion(ReduceMotion.System);
-const PROGRESS_UPDATE_ENTRANCE = FadeIn.duration(220)
-  .easing(Easing.bezier(0.23, 1, 0.32, 1))
+const PROGRESS_UPDATE_ENTRANCE = FadeIn.duration(CHAT_MOTION.bubbleIn)
+  .easing(CHAT_EASE_OUT)
   .reduceMotion(ReduceMotion.System);
-const REPLY_APPEAR = { duration: 220, easing: Easing.bezier(0.23, 1, 0.32, 1), reduceMotion: ReduceMotion.Never };
+const REPLY_APPEAR = { duration: CHAT_MOTION.bubbleIn, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.Never };
 const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 
 function ChatBubble({

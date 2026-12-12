@@ -160,12 +160,19 @@ export function useChatMotion(
   const finishFirstMessage = useCallback(() => setResponseVisible(true), []);
   const leaveLatestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reachLatestFrame = useRef<number | null>(null);
+  const reachEndFrame = useRef<number | null>(null);
   const updateAtLatest = useCallback((visible: boolean) => {
     if (leaveLatestTimer.current !== null) clearTimeout(leaveLatestTimer.current);
     leaveLatestTimer.current = null;
+    if (reachLatestFrame.current !== null) cancelAnimationFrame(reachLatestFrame.current);
+    reachLatestFrame.current = null;
     if (visible) {
-      atLatestNow.current = true;
-      setAtLatest(true);
+      reachLatestFrame.current = requestAnimationFrame(() => {
+        reachLatestFrame.current = null;
+        atLatestNow.current = true;
+        setAtLatest(true);
+      });
       return;
     }
     leaveLatestTimer.current = setTimeout(() => {
@@ -174,12 +181,6 @@ export function useChatMotion(
       setAtLatest(false);
     }, LEAVE_END_DELAY_MS);
   }, []);
-  const reveal = useCallback(() => {
-    if (shown.current) return;
-    shown.current = true;
-    revealed.set(true);
-    setHistoryVisible(true);
-  }, [revealed]);
   const onListReady = useCallback((withRows: boolean) => {
     perfMarks.stage(withRows ? "list-ready" : "list-empty");
     setPlacedWithRows(withRows);
@@ -192,25 +193,50 @@ export function useChatMotion(
     if (hasRows) perfMarks.stage("has-rows");
   }, [hasRows]);
   const onEndSpaceChange = useCallback((size: number) => endSpace.set(size), [endSpace]);
-  const updateAtScrollEnd = useCallback((atEnd: boolean) => {
-    if (leaveEndTimer.current !== null) clearTimeout(leaveEndTimer.current);
-    leaveEndTimer.current = null;
-    if (!atEnd) {
+  const reachScrollEnd = useCallback(() => {
+    atScrollEndNow.current = true;
+    setAtScrollEnd(true);
+    if (landedSend.current === landingSend.current) setSendLanding(false);
+  }, []);
+  const updateAtScrollEnd = useCallback(
+    (atEnd: boolean) => {
+      if (leaveEndTimer.current !== null) clearTimeout(leaveEndTimer.current);
+      leaveEndTimer.current = null;
+      if (reachEndFrame.current !== null) cancelAnimationFrame(reachEndFrame.current);
+      reachEndFrame.current = null;
+      if (atEnd) {
+        // While rows are re-measured the content size can move a frame before the offset does,
+        // which reads as the end for that one frame; only trust an arrival that holds.
+        reachEndFrame.current = requestAnimationFrame(() => {
+          reachEndFrame.current = null;
+          reachScrollEnd();
+        });
+        return;
+      }
       leaveEndTimer.current = setTimeout(() => {
         leaveEndTimer.current = null;
         atScrollEndNow.current = false;
         setAtScrollEnd(false);
       }, LEAVE_END_DELAY_MS);
-      return;
-    }
-    atScrollEndNow.current = true;
-    setAtScrollEnd(true);
-    if (landedSend.current === landingSend.current) setSendLanding(false);
-  }, []);
+    },
+    [reachScrollEnd],
+  );
+  const reveal = useCallback(() => {
+    if (shown.current) return;
+    shown.current = true;
+    // The at-end reaction reports a frame after the reveal, so start from where the list
+    // already sits; otherwise the latest button flashes on a chat that opened at its end.
+    const state = listRef.current?.getState();
+    if (state && state.distanceFromEnd <= AT_END_SLACK) reachScrollEnd();
+    revealed.set(true);
+    setHistoryVisible(true);
+  }, [revealed, reachScrollEnd]);
   useEffect(
     () => () => {
       if (leaveLatestTimer.current !== null) clearTimeout(leaveLatestTimer.current);
       if (leaveEndTimer.current !== null) clearTimeout(leaveEndTimer.current);
+      if (reachLatestFrame.current !== null) cancelAnimationFrame(reachLatestFrame.current);
+      if (reachEndFrame.current !== null) cancelAnimationFrame(reachEndFrame.current);
     },
     [],
   );

@@ -22,16 +22,6 @@ const MOVE_IN = {
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.System,
 };
-const FADE_OUT = {
-  duration: 180,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never,
-};
-const MOVE_OUT = {
-  duration: 180,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.System,
-};
 const LABEL_LINES = 2;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 
@@ -45,17 +35,6 @@ function activityEntering() {
     animations: {
       opacity: withTiming(1, FADE_IN),
       transform: [{ translateY: withTiming(0, MOVE_IN) }, { scale: withTiming(1, MOVE_IN) }],
-    },
-  };
-}
-
-function activityExiting() {
-  "worklet";
-  return {
-    initialValues: { opacity: 1, transform: [{ translateY: 0 }, { scale: 1 }] },
-    animations: {
-      opacity: withTiming(0, FADE_OUT),
-      transform: [{ translateY: withTiming(-6, MOVE_OUT) }, { scale: withTiming(0.94, MOVE_OUT) }],
     },
   };
 }
@@ -86,7 +65,7 @@ export function ChatActivityRow({
   const [pressed, setPressed] = useState(false);
   const { onPress } = spec;
   return (
-    <Animated.View entering={activityEntering} exiting={activityExiting}>
+    <Animated.View entering={reducedMotion ? undefined : activityEntering}>
       <Pressable
         accessible
         accessibilityLiveRegion="polite"

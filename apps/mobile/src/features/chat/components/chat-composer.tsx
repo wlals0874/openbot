@@ -321,16 +321,20 @@ export const ChatComposer = memo(function ChatComposer({
     }, FOCUS_RETRY_INTERVAL_MS);
     return () => clearInterval(retry);
   }, [isFocused, disabled, handoffFocusVersion]);
+  const [sendingDictation, setSendingDictation] = useState(false);
+  const keyboardOpeningUntil = useRef(0);
   const keyboardFieldUsable = useRef(false);
-  keyboardFieldUsable.current = !disabled && !voiceOpen && !dictationBusy;
+  keyboardFieldUsable.current = isFocused && !disabled && !voiceOpen && !dictationBusy && !sendingDictation;
   const navigation = useNavigation<NativeStackNavigationProp<ParamListBase>>();
   useEffect(() => {
     if (!isIOS) return;
     let keyboardShown = Keyboard.isVisible();
     const willShow = Keyboard.addListener("keyboardWillShow", () => {
+      keyboardOpeningUntil.current = Date.now() + 450;
       keyboardShown = true;
     });
     const didHide = Keyboard.addListener("keyboardDidHide", () => {
+      keyboardOpeningUntil.current = 0;
       keyboardShown = false;
     });
     let opened = false;
@@ -633,7 +637,6 @@ export const ChatComposer = memo(function ChatComposer({
     );
   }, [suggestionsVisible, suggestionCount, query?.query]);
 
-  const [sendingDictation, setSendingDictation] = useState(false);
   const sendingDictationRef = useRef(false);
   const leaveAfterSend = useRef<(() => void) | null>(null);
   usePreventRemove(sendingDictation, ({ repeat }) => {
@@ -1108,6 +1111,25 @@ export const ChatComposer = memo(function ChatComposer({
                           nativeEvent.selection.start === nativeEvent.selection.end ? nativeEvent.selection.end : -1,
                         )
                       }
+                      onPressIn={() => {
+                        const field = inputRef.current;
+                        if (
+                          !isIOS ||
+                          !isFocused ||
+                          !keyboardFieldUsable.current ||
+                          sendingDictation ||
+                          !field?.isFocused() ||
+                          Date.now() < keyboardOpeningUntil.current ||
+                          Keyboard.isVisible()
+                        )
+                          return;
+                        // A navigation transition may leave a responder without a software keyboard.
+                        field.blur();
+                        requestAnimationFrame(() => {
+                          if (inputRef.current === field && keyboardFieldUsable.current && !Keyboard.isVisible())
+                            field.focus();
+                        });
+                      }}
                       onFocus={() => {
                         sendGate.focus();
                         setFocused(true);
@@ -1164,7 +1186,7 @@ export const ChatComposer = memo(function ChatComposer({
                           void sendAndCloseField(editMentionDraft(latestTextRef.current, nativeEvent.text));
                       }}
                       onEndEditing={({ nativeEvent: { text } }) => {
-                        if (sendGate.endEditing()) return;
+                        if (sendGate.endEditing() || inputRef.current?.isFocused()) return;
                         latestTextRef.current = editMentionDraft(latestTextRef.current, text);
                       }}
                     >

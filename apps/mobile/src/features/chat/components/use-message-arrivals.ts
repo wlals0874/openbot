@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage } from "@/features/chat/model/chat-messages";
+import { arrivalDelay } from "../model/chat-arrival-policy";
 
 const ENTRANCE_FRESH_MS = 3000;
 
@@ -10,15 +11,27 @@ interface ArrivalSnapshot {
   arriving: ReadonlySet<string>;
   arrivedAt: ReadonlyMap<string, number>;
   entered: Set<string>;
+  delays: Map<string, number>;
+  grouped: Set<string>;
 }
 
 interface ArrivalEntrances {
   fresh: (id: string) => boolean;
+  delay: (id: string) => number;
   played: (id: string) => void;
 }
 
 function firstArrivals(agentId: string, messages: readonly ChatMessage[], enabled: boolean): ArrivalSnapshot {
-  return { agentId, messages, enabled, arriving: new Set(), arrivedAt: new Map(), entered: new Set() };
+  return {
+    agentId,
+    messages,
+    enabled,
+    arriving: new Set(),
+    arrivedAt: new Map(),
+    entered: new Set(),
+    delays: new Map(),
+    grouped: new Set(),
+  };
 }
 
 function nextArrivals(
@@ -63,7 +76,15 @@ function nextArrivals(
       : arriving;
   const arrivedAt = new Map<string, number>();
   for (const id of kept) arrivedAt.set(id, (sameAgent ? snapshot.arrivedAt.get(id) : undefined) ?? now);
+  const delays = new Map<string, number>();
+  const fresh = [...kept].filter((id) => !snapshot.arriving.has(id));
+  for (const id of kept) delays.set(id, snapshot.delays.get(id) ?? 0);
+  for (const [index, id] of fresh.entries()) delays.set(id, arrivalDelay(index, fresh.length));
+  const grouped = new Set([...kept].filter((id) => snapshot.grouped.has(id)));
+  if (fresh.length >= 3) for (const id of fresh) grouped.add(id);
   return {
+    grouped,
+    delays,
     agentId,
     messages,
     enabled,
@@ -88,22 +109,63 @@ export function useMessageArrivals(agentId: string, messages: ChatMessage[], ena
   const entrances = useMemo<ArrivalEntrances>(
     () => ({
       fresh: (id) => (kept.current ? entranceFresh(kept.current, id, Date.now()) : false),
+      delay: (id) => kept.current?.delays.get(id) ?? 0,
       played: (id) => {
         kept.current?.entered.add(id);
       },
     }),
     [],
   );
-  return { arriving: snapshot.arriving, entrances };
+  // Grouped replies enter as whole bubbles. Starting a separate word clock for
+  // each makes every row measure as a blank line when the batch is placed.
+  const arriving = useMemo(
+    () =>
+      snapshot.grouped.size
+        ? new Set([...snapshot.arriving].filter((id) => !snapshot.grouped.has(id)))
+        : snapshot.arriving,
+    [snapshot],
+  );
+  return { arriving, entrances };
 }
 
 export const ArrivalEntrancesContext = createContext<ArrivalEntrances | null>(null);
 
-export function useArrivalEntrance(id: string, arriving: boolean): boolean {
+export function useArrivalEntrance(id: string, arriving: boolean) {
   const entrances = useContext(ArrivalEntrancesContext);
-  const [entrance] = useState(() => arriving && (entrances?.fresh(id) ?? false));
+  const [entrance] = useState(() => entrances?.fresh(id) ?? arriving);
   useEffect(() => {
     if (entrance) entrances?.played(id);
   }, [entrance, entrances, id]);
-  return entrance;
+  return { entrance, delay: entrances?.delay(id) ?? 0 };
+}
+
+// Commit the previous list once with the arrival observer enabled. Releasing in the next
+// frame makes a resume append visible to the observer even if sync and activation coincide.
+export function useMessagesHeldWhileAway(
+  key: string,
+  messages: ChatMessage[],
+  away: boolean,
+  watching: boolean,
+  sending: boolean,
+) {
+  const previous = useRef<{ key: string; rows: ChatMessage[] } | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const kept = previous.current?.key === key ? previous.current.rows : null;
+  const holding = !!kept && !sending && (away || (!expired && (!watching || armed)));
+  useEffect(() => {
+    if (away || !watching) setArmed(true);
+    if (away || watching) setExpired(false);
+    if (!holding && (watching || sending || kept)) previous.current = { key, rows: messages };
+  }, [key, messages, away, watching, holding, sending, kept]);
+  useEffect(() => {
+    if (away || !armed) return;
+    if (watching) {
+      const frame = requestAnimationFrame(() => setArmed(false));
+      return () => cancelAnimationFrame(frame);
+    }
+    const timer = setTimeout(() => setExpired(true), 1500);
+    return () => clearTimeout(timer);
+  }, [away, armed, watching]);
+  return holding ? kept : messages;
 }

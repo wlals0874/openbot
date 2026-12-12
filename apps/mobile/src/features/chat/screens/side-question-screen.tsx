@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatAgentNotice } from "@/features/chat/components/chat-agent-notice";
 import { ChatComposer } from "@/features/chat/components/chat-composer";
 import { ChatHeader } from "@/features/chat/components/chat-header";
+import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
 import { useChatMotion } from "@/features/chat/components/use-chat-motion";
 import {
@@ -262,6 +263,15 @@ function SideQuestionChat({ target }: { target: AgentChatTarget }) {
           pointerEvents="box-none"
           onLayout={motion.onComposerLayout}
         >
+          {motion.historyVisible && motion.farFromLatest && !motion.atBottom ? (
+            <ChatLatestButton
+              accessibilityLabel={t("mobile.chat.scrollToLatest")}
+              color={String(foreground)}
+              fallbackBackground={fieldBackground}
+              liquidGlassAvailable={liquidGlassAvailable}
+              onPress={motion.pinToLatest}
+            />
+          ) : null}
           <View style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
             <ConnectionStatus server={server} />
           </View>

@@ -17,6 +17,7 @@ import { useAgentActivity } from "@/features/workspace/components/use-agent-acti
 import {
   useAgentError,
   useAgentFirstUnreadMessageId,
+  useAgentUnreadCount,
   useApprovalRequests,
   useClearPromptSuggestion,
   usePromptSuggestion,
@@ -92,6 +93,7 @@ export function MobileChatView({
   const foreground = useAppForeground();
   const viewingChat = useRef(false);
   viewingChat.current = isFocused && foreground;
+  const unreadCount = useAgentUnreadCount(agent.id);
   const firstUnreadMessageId = useAgentFirstUnreadMessageId(agent.id);
   const respondToPrompt = useCallback(
     (agentId: string, input: RespondToPromptInput) => workspace().respondToPrompt(agentId, input),
@@ -549,6 +551,7 @@ export function MobileChatView({
       markUnreadMessageIds={markUnreadMessageIds}
       togglePin={pins.enabled ? togglePin : undefined}
       pinnedMessageIds={pinnedMessageIds}
+      unreadCount={unreadCount}
       unreadLineMessageIds={unreadLineMessageIds}
       sendToChannel={sendToChannel}
       questionForm={questionForm}

@@ -27,6 +27,7 @@ import { ChatAttachmentPanel } from "@/features/chat/components/chat-attachment-
 import { ChatComposer } from "@/features/chat/components/chat-composer";
 import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat-end-pull";
 import { ChatHeader } from "@/features/chat/components/chat-header";
+import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
 import { DRAFT_THREAD_ID, useChatThreadMenu } from "@/features/chat/components/chat-thread-menu";
 import { useMarkThreadRead, useThreadOpeningUnread } from "@/features/chat/components/use-agent-thread-reads";
@@ -420,15 +421,6 @@ function AgentTaskChat({
     "background",
   ]);
   const appActive = useAppActive();
-  useMarkThreadRead(
-    serverId,
-    agentId,
-    task ? taskId : null,
-    isFocused && appActive && conversation.data && unreadLine !== null
-      ? (latestReadBoundaryMessage(conversation.data.messages)?.id ?? null)
-      : null,
-    task?.updatedAt ?? null,
-  );
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -445,6 +437,21 @@ function AgentTaskChat({
     lastUserId,
     questionForm.question ? (questionForm.messageId ?? null) : null,
     focus !== null || opensAtUnread,
+  );
+  useMarkThreadRead(
+    serverId,
+    agentId,
+    task ? taskId : null,
+    isFocused &&
+      appActive &&
+      motion.historyVisible &&
+      motion.atLatest &&
+      !motion.farFromLatest &&
+      conversation.data &&
+      unreadLine !== null
+      ? (latestReadBoundaryMessage(conversation.data.messages)?.id ?? null)
+      : null,
+    task?.updatedAt ?? null,
   );
   const focusMissing = focus !== null && Boolean(conversation.data) && chatRowIndex(messages, focus) < 0;
   useEffect(() => {
@@ -781,6 +788,15 @@ function AgentTaskChat({
           pointerEvents="box-none"
           onLayout={motion.onComposerLayout}
         >
+          {motion.historyVisible && motion.farFromLatest && !motion.atBottom ? (
+            <ChatLatestButton
+              accessibilityLabel={t("mobile.chat.scrollToLatest")}
+              color={String(foreground)}
+              fallbackBackground={fieldBackground}
+              liquidGlassAvailable={liquidGlassAvailable}
+              onPress={motion.pinToLatest}
+            />
+          ) : null}
           {pullOn ? <ChatEndPullRing pull={endPull} target={target} /> : null}
           <View style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
             <ConnectionStatus server={server} />

@@ -1,5 +1,5 @@
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
-import type { AnchoredEndSpaceConfig } from "@legendapp/list/react-native";
+
 import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import type { AgentProviderId } from "@openbot/contracts/agent-providers";
 import { expandAttachmentReferences } from "@openbot/contracts/attachment-references";
@@ -89,13 +89,14 @@ import {
 } from "@/features/chat/components/chat-routine-marker";
 import { ChatSubagents } from "@/features/chat/components/chat-subagents";
 import { ChatTurnStepsRow } from "@/features/chat/components/chat-turn-steps-row";
-import { useActivityPresence, useHeldActivitySpace } from "@/features/chat/components/use-activity-presence";
+
 import { CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/components/use-chat-motion";
 import { useFoldScrollAnchor } from "@/features/chat/components/use-fold-scroll-anchor";
 import {
   ArrivalEntrancesContext,
   useArrivalEntrance,
   useMessageArrivals,
+  useMessagesHeldWhileAway,
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
@@ -186,7 +187,7 @@ type MessageRowMessage = Exclude<ChatMessage, ThinkingRow> | ChatMarkerGroup;
 type VisibleMessage = MessageRowMessage | ThinkingRow;
 const ROW_STYLE = { paddingBottom: CHAT_ROW_GAP };
 const LIST_PADDING = 16;
-const ANCHOR_SHOWN_SHARE = 0.25;
+
 const USER_BUBBLE_WIDTH = 0.92;
 const ACTIVITY_LINE_CHARACTERS = 400;
 
@@ -221,19 +222,18 @@ const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, 
 
 // A sent bubble settles in place while the list makes room for it, instead of flying up from the
 // composer.
-const USER_MESSAGE_ENTRANCE = new Keyframe({
-  0: { opacity: 0, transform: [{ scale: CHAT_SCALE.bubbleFrom }] },
-  100: { opacity: 1, transform: [{ scale: 1 }], easing: CHAT_EASE_OUT },
-})
-  .duration(CHAT_MOTION.bubbleIn)
-  .reduceMotion(ReduceMotion.System);
+const userEntrance = (delay: number) =>
+  new Keyframe({
+    0: { opacity: 0, transform: [{ scale: CHAT_SCALE.bubbleFrom }] },
+    100: { opacity: 1, transform: [{ scale: 1 }], easing: CHAT_EASE_OUT },
+  })
+    .duration(CHAT_MOTION.bubbleIn)
+    .delay(delay)
+    .reduceMotion(ReduceMotion.System);
 const USER_ROW_ORIGIN = { transformOrigin: "100% 100%" } as const;
-const PROGRESS_UPDATE_ENTRANCE = FadeIn.duration(CHAT_MOTION.bubbleIn)
-  .easing(CHAT_EASE_OUT)
-  .reduceMotion(ReduceMotion.System);
 // The reply bubble grows out of the waiting row: its surface fades in from slightly small at the
 // corner nearest the avatar.
-const REPLY_APPEAR = { duration: CHAT_MOTION.replyMorph, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.Never };
+const REPLY_APPEAR = { duration: CHAT_MOTION.replyMorph, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
 const REPLY_ORIGIN = { transformOrigin: "0% 0%" } as const;
 const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 
@@ -378,7 +378,6 @@ interface MessageRowShared {
   bubbleTone: BubbleTone | undefined;
   plainBubbleFill: string | undefined;
   solidBubbleSurface: string | undefined;
-  firstMessageStyle: ComponentProps<typeof Animated.View>["style"];
   screenReaderEnabled: boolean;
   replySession: { progress: Map<string, number>; revealed: Set<string> };
   markRevealed: (id: string) => void;
@@ -584,7 +583,6 @@ function awaitingFirstWord(
 
 const MessageRow = memo(function MessageRow({
   message,
-  isFirstUser,
   source,
   questionForm,
   upload,
@@ -602,7 +600,6 @@ const MessageRow = memo(function MessageRow({
   shared,
 }: {
   message: MessageRowMessage;
-  isFirstUser: boolean;
   arriving: boolean;
   animate: boolean;
   playing: boolean;
@@ -622,7 +619,7 @@ const MessageRow = memo(function MessageRow({
   const { t } = useText();
   const [selectionHeight, setSelectionHeight] = useState(0);
   const waiting = awaitingFirstWord(message, playing, revealed, shared.replySession.progress);
-  const entrance = useArrivalEntrance(message.id, arriving);
+  const { entrance, delay } = useArrivalEntrance(message.id, arriving);
   const bubble = message.kind === "message" && !outbox && !message.streaming && !waiting ? message : null;
   const selectable = Boolean(bubble?.body.trim()) && shared.canSelectText;
   const messageActions = useMessageActions(
@@ -678,7 +675,6 @@ const MessageRow = memo(function MessageRow({
     userBubbleStyle,
     plainBubbleFill,
     solidBubbleSurface,
-    firstMessageStyle,
     replySession,
     markRevealed,
     replyHaptics,
@@ -926,22 +922,19 @@ const MessageRow = memo(function MessageRow({
       <Animated.View
         key={message.id}
         entering={
-          entrance && !isFirstUser
+          entrance
             ? message.author === "user"
-              ? USER_MESSAGE_ENTRANCE
-              : message.progress && playing
-                ? PROGRESS_UPDATE_ENTRANCE
-                : undefined
+              ? userEntrance(delay)
+              : FadeIn.delay(delay)
+                  .duration(CHAT_MOTION.replyMorph)
+                  .easing(CHAT_EASE_OUT)
+                  .reduceMotion(ReduceMotion.System)
             : undefined
         }
         className={
           message.author === "user" ? "max-w-full items-end self-end gap-2" : "max-w-full items-start self-start gap-2"
         }
-        style={[
-          { borderCurve: "circular" },
-          message.author === "user" ? USER_ROW_ORIGIN : undefined,
-          isFirstUser ? firstMessageStyle : undefined,
-        ]}
+        style={[{ borderCurve: "circular" }, message.author === "user" ? USER_ROW_ORIGIN : undefined]}
       >
         {memberColor && message.sender ? (
           <Typography.Paragraph type="body-xs" className="shrink px-1" numberOfLines={1} style={{ color: memberColor }}>
@@ -1153,10 +1146,6 @@ interface RowContextValue {
   playbackPaused: boolean;
   arrivals: ReadonlySet<string>;
   revealedIds: ReadonlySet<string>;
-  responseIds: ReadonlySet<string>;
-  responseVisible: boolean;
-  responseStyle: ComponentProps<typeof Animated.View>["style"];
-  firstUserId: string | null;
   messagesById: ReadonlyMap<string, ChatMessage>;
   promptController: QuestionPromptController | undefined;
   upload: ChatUpload | null | undefined;
@@ -1265,15 +1254,12 @@ function MessageWithTime({
 
 interface ChatRowBodyProps {
   message: VisibleMessage;
-  hidden: boolean;
-  responseStyle: RowContextValue["responseStyle"] | undefined;
   highlight: { color: string; shown: Set<string> } | null;
   day: string | undefined;
   unreadLine: { color: string | undefined; animated: Set<string> } | null;
   turn: TurnStepsSummary | undefined;
   onOpenTurn: ((turnId: string) => void) | undefined;
   branchDivider: RowContextValue["branchDivider"];
-  isFirstUser: boolean;
   source: ChatMessage | undefined;
   questionForm: QuestionPromptController | undefined;
   upload: ChatUpload | undefined;
@@ -1293,15 +1279,12 @@ interface ChatRowBodyProps {
 
 const ChatRowBody = memo(function ChatRowBody({
   message,
-  hidden,
-  responseStyle,
   highlight,
   day,
   unreadLine,
   turn,
   onOpenTurn,
   branchDivider,
-  isFirstUser,
   source,
   questionForm,
   upload,
@@ -1325,7 +1308,6 @@ const ChatRowBody = memo(function ChatRowBody({
     message.kind === "thinking" ? null : (
       <MessageRow
         message={message}
-        isFirstUser={isFirstUser}
         source={source}
         questionForm={questionForm}
         upload={upload}
@@ -1344,11 +1326,7 @@ const ChatRowBody = memo(function ChatRowBody({
       />
     );
   return (
-    <Animated.View
-      style={[ROW_STYLE, responseStyle]}
-      accessibilityElementsHidden={hidden}
-      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
-    >
+    <Animated.View style={ROW_STYLE}>
       {highlight ? <FocusHighlight rowId={message.id} color={highlight.color} shown={highlight.shown} /> : null}
       {day ? (
         <Typography.Paragraph type="body-xs" align="center" className="pb-3 pt-1 text-muted">
@@ -1376,21 +1354,17 @@ function ChatRow({ item, index }: { item: VisibleMessage; index: number }) {
   if (!row) return null;
   const latest = row.rows[index];
   const message = latest?.id === item.id ? latest : item;
-  const response = row.responseIds.has(message.id);
   const arriving = row.arrivals.has(message.id);
   const revealed = row.revealedIds.has(message.id);
   return (
     <ChatRowBody
       message={message}
-      hidden={response && !row.responseVisible}
-      responseStyle={response ? row.responseStyle : undefined}
       highlight={message.id === row.highlightedRowId ? row.highlight : null}
       day={row.dayLabels.get(message.id)}
       unreadLine={message.id === row.unreadLineRowId ? row.unreadLine : null}
       turn={row.turnSummaries?.get(message.id)}
       onOpenTurn={row.onOpenTurn}
       branchDivider={row.branchDivider?.rowId === message.id ? row.branchDivider : null}
-      isFirstUser={message.id === row.firstUserId}
       source={
         message.kind === "message" && message.replyToMessageId
           ? row.messagesById.get(message.replyToMessageId)
@@ -1640,7 +1614,7 @@ function NoAnswerNotice({ text }: { text: string }) {
   return <ChatAgentNotice icon={MessageCircleX} tone="muted" text={sourceText(text)} />;
 }
 
-const SCREEN_MOTION = new Set(["atLatest", "atBottom", "userScrolled"]);
+const SCREEN_MOTION = new Set(["atLatest", "userScrolled"]);
 
 function sameValues<T extends Omit<ChatMessageListProps, "motion"> | ChatMotion>(
   a: T,
@@ -1701,7 +1675,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   foreground,
   historyState,
   catchingUp = false,
-  messages,
+  messages: liveMessages,
   messageAliases,
   referenceMessages,
   hasOlder,
@@ -1743,6 +1717,18 @@ export const ChatMessageList = memo(function ChatMessageList({
 }: ChatMessageListProps) {
   const { t, format, sourceText } = useText();
   const isFocused = useIsFocused();
+  const animateActivity = isFocused && online;
+  const animateMessages = animateActivity && appActive;
+  const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
+  const conversationKey = JSON.stringify([target.serverId, target.kind, target.id, placeKey]);
+  const messages = useMessagesHeldWhileAway(
+    conversationKey,
+    liveMessages,
+    !appActive || !isFocused,
+    watchesArrivals,
+    motion.sendSettling || sending,
+  );
+  const replyHaptics = useReplyHaptics(watchesArrivals);
   const timeOffset = useSharedValue(0);
   const [timesMounted, setTimesMounted] = useState(false);
   const timeReveal = useMemo<ChatTimeReveal>(
@@ -1797,11 +1783,6 @@ export const ChatMessageList = memo(function ChatMessageList({
   const themeMuted = String(themeMutedColor);
   const reducedMotion = useReducedMotion();
   const textReveal = useMotionPreference("textReveal");
-  const animateActivity = isFocused && online;
-  const animateMessages = animateActivity && appActive;
-  const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
-  const replyHaptics = useReplyHaptics(watchesArrivals && motion.responseVisible);
-  const conversationKey = JSON.stringify([target.serverId, target.kind, target.id]);
   const replySession = useMemo(
     () => ({
       key: conversationKey,
@@ -1915,11 +1896,11 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (!focusId || !motion.listPlaced || placedFocus === focusId) return;
     setPlacedFocus(focusId);
     const offset = focusUnread ? null : focusHandlers.current.focusOffset;
-    void focusHandlers.current.openAt(focusIndex, focusUnread, offset ?? undefined).then(() => {
+    void focusHandlers.current.openAt(focusId, focusUnread, offset ?? undefined).then(() => {
       if (!focusUnread && offset === null) setHighlightedRowId(focusId);
       focusHandlers.current.onFocusPlaced?.();
     });
-  }, [focusId, focusIndex, focusUnread, motion.listPlaced, placedFocus, focusHandlers]);
+  }, [focusId, focusUnread, motion.listPlaced, placedFocus, focusHandlers]);
   const unreadRowMissing = focusUnread && Boolean(focusMessageId) && historyState === "ready" && focusIndex < 0;
   const shownWithoutUnread = focusUnread && motion.historyVisible && placedFocus === null;
   useEffect(() => {
@@ -1927,27 +1908,6 @@ export const ChatMessageList = memo(function ChatMessageList({
   }, [unreadRowMissing, shownWithoutUnread, focusHandlers]);
   const header = topInset + 84;
   const screen = useWindowDimensions();
-  const tailRow = rows[tailIndex];
-  const tailHasImages = tailRow?.kind === "message" && Boolean(tailRow.attachments?.some(isStackImage));
-  const anchorMaxSize = tailHasImages ? undefined : Math.round(screen.height * ANCHOR_SHOWN_SHARE);
-  const { onAnchorReady, onEndSpaceChange } = motion;
-  const anchored = tailIndex >= 0;
-  const anchoredEndSpace = useMemo<AnchoredEndSpaceConfig | undefined>(
-    () =>
-      anchored
-        ? {
-            anchorIndex: tailIndex,
-            anchorOffset: header,
-            anchorMaxSize,
-            onReady: (info) => onAnchorReady(info, anchorMaxSize),
-            onSizeChanged: onEndSpaceChange,
-          }
-        : undefined,
-    [anchored, tailIndex, header, anchorMaxSize, onAnchorReady, onEndSpaceChange],
-  );
-  useEffect(() => {
-    if (!anchored) onEndSpaceChange(0);
-  }, [anchored, onEndSpaceChange]);
   const sharedValues = useMemo(
     () => ({ scrollOffset: motion.scrollOffset, isAtEnd: motion.atEnd }),
     [motion.scrollOffset, motion.atEnd],
@@ -2016,8 +1976,8 @@ export const ChatMessageList = memo(function ChatMessageList({
       if (!inside) dismissSelection.current?.();
     });
   };
-  const animationActive = animateMessages && motion.responseVisible;
-  const playbackShown = isFocused && appActive && motion.responseVisible;
+  const animationActive = animateMessages;
+  const playbackShown = isFocused && appActive;
   const canReply = Boolean(onReply);
   const canReact = Boolean(onReact);
   const canDelete = Boolean(onDeleteMessage);
@@ -2066,7 +2026,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       solidBubbleSurface,
       attachmentTint: coloredMessages ? { color: userBubbleColor, foreground: userForeground } : undefined,
       bubbleTone: coloredMessages ? bubbleTone(userForeground) : undefined,
-      firstMessageStyle: motion.firstMessageStyle,
       screenReaderEnabled,
       replySession,
       markRevealed,
@@ -2106,7 +2065,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       coloredMessages,
       plainBubbleFill,
       solidBubbleSurface,
-      motion.firstMessageStyle,
       screenReaderEnabled,
       replySession,
       markRevealed,
@@ -2137,10 +2095,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     visibleMessages.some((message) =>
       awaitingFirstWord(message, arrivals.has(message.id), revealedIds.has(message.id), replySession.progress),
     );
-  const { responseStyle, responseVisible } = motion;
   const promptController = questionForm?.messageId ? questionForm : undefined;
-  const responseIds = useMemo(() => new Set(rows.slice(tailIndex + 1).map((row) => row.id)), [rows, tailIndex]);
-  const firstUserId = tailIndex === 0 && !hasOlder ? (rows[0]?.id ?? null) : null;
   const openBranchSource = useLatest(onOpenBranchSource);
   const canOpenBranchSource = Boolean(onOpenBranchSource);
   const dividerRowId = useMemo(() => {
@@ -2258,10 +2213,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       playbackPaused,
       arrivals,
       revealedIds,
-      responseIds,
-      responseVisible,
-      responseStyle,
-      firstUserId,
       messagesById,
       promptController,
       upload,
@@ -2289,10 +2240,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       playbackPaused,
       arrivals,
       revealedIds,
-      responseIds,
-      responseVisible,
-      responseStyle,
-      firstUserId,
       messagesById,
       promptController,
       upload,
@@ -2309,10 +2256,12 @@ export const ChatMessageList = memo(function ChatMessageList({
     ],
   );
   const showThinking = useThinkingDisplayPreference((state) => state.enabled);
+  const tailUserIndex = messages.findLastIndex((message) => message.kind === "message" && message.author === "user");
   const activitySpec = (activity?: MobileAgentActivity): ChatActivitySpec | null => {
     const latestThinking = messages.findLast(
       (message) => message.kind === "thinking" && message.turnId === (activity?.turnId ?? activeTurnId),
     );
+    const turnId = activity?.turnId ?? activeTurnId;
     const replying = messages.some(
       (message) =>
         isStreamingReply(message) &&
@@ -2320,6 +2269,28 @@ export const ChatMessageList = memo(function ChatMessageList({
         message.body.trim() &&
         (!activity?.agentId || !message.speaker || message.speaker.id === activity.agentId),
     );
+    // Keep action requests visible. A normal reply takes over its own waiting row.
+    if (
+      activity?.phase !== "waiting" &&
+      (!sending || replying) &&
+      messages.some(
+        (message, index) =>
+          index > tailUserIndex &&
+          message.kind === "message" &&
+          message.author === "agent" &&
+          !message.progress &&
+          (!activity?.agentId || !message.speaker || message.speaker.id === activity.agentId) &&
+          (!turnId || !message.turnId || message.turnId === turnId) &&
+          message.body.trim() &&
+          !awaitingFirstWord(
+            message,
+            playbackActive && arrivals.has(message.id),
+            revealedIds.has(message.id),
+            replySession.progress,
+          ),
+      )
+    )
+      return null;
     const latestStep =
       showThinking && !replying && latestThinking?.kind === "thinking" ? latestThinking.steps.at(-1) : undefined;
     const thinkingDetail = latestStep && !latestStep.progress ? activityLine(latestStep.text) : null;
@@ -2357,7 +2328,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       : target.kind === "agent"
         ? target
         : undefined;
-    const turnId = activity?.turnId ?? activeTurnId;
     if (!(activity || sending || awaitingTurn || activeTurnId || messages.some(isStreamingReply) || pendingReveal))
       return null;
     return {
@@ -2369,20 +2339,11 @@ export const ChatMessageList = memo(function ChatMessageList({
       online,
       animateAvatar: animateActivity,
       onPress: onOpenTurn && turnId ? () => onOpenTurn(turnId) : undefined,
-      shimmer:
-        animateActivity &&
-        motion.historyVisible &&
-        motion.responseVisible &&
-        !reducedMotion &&
-        activity?.phase !== "waiting",
+      shimmer: animateActivity && motion.historyVisible && !reducedMotion && activity?.phase !== "waiting",
     };
   };
   const openTaggedTab = useTaggedTabOpener(target.serverId);
-  const activityRows = useActivityPresence(
-    (activities?.length ? activities : [activity]).flatMap((entry) => activitySpec(entry) ?? []),
-    motion.sendSettling,
-  );
-  const activitySpace = useHeldActivitySpace(activityRows.length > 0, tailRow?.id ?? null);
+  const activityRows = (activities?.length ? activities : [activity]).flatMap((entry) => activitySpec(entry) ?? []);
 
   const historyVisible = motion.historyVisible;
   const startReached = useLatest(() => {
@@ -2436,11 +2397,16 @@ export const ChatMessageList = memo(function ChatMessageList({
   } = motion;
   const atBottom = motion.atBottom;
   // Only a place the person scrolled to is worth keeping, not where opening or a jump left the list.
+  const dragged = useRef(false);
   const placeMoved = useRef<string | null>(null);
   useEffect(() => {
-    if (placeKey && atBottom) rememberChatPlace(placeKey, null);
+    if (atBottom) {
+      dragged.current = false;
+      if (placeKey) rememberChatPlace(placeKey, null);
+    }
   }, [placeKey, atBottom]);
   const onScrollBeginDrag = useCallback(() => {
+    dragged.current = true;
     placeMoved.current = placeKey;
     followScrollBegin();
   }, [followScrollBegin, placeKey]);
@@ -2456,16 +2422,27 @@ export const ChatMessageList = memo(function ChatMessageList({
       // Keep the first message under the header so reopening this chat lands where it was left.
       const top = state.scroll + header;
       for (let index = Math.max(0, state.start); index < listRows.length; index += 1) {
-        const position = state.positionAtIndex(index);
-        if (position > state.scroll + state.scrollLength) break;
         const row = listRows[index];
+        if (row?.kind !== "message") continue;
+        const anchor = listRef.current?.anchorVisibleContent({ key: row.id, hold: false });
+        const position = anchor ? state.scroll - anchor.offset : state.positionAtIndex(index) + header;
+        if (position > state.scroll + state.scrollLength) break;
         const size = state.sizeAtIndex(index);
-        if (row?.kind !== "message" || !(size > 0) || position + size <= top) continue;
+        if (!(size > 0) || position + size <= top) continue;
         rememberChatPlace(placeKey, { messageId: row.id, offset: position - state.scroll });
         return;
       }
     },
     [followScrollEnd, placeKey, listRef, header, listRows],
+  );
+  // A programmatic scroll may also emit momentum-end. Only a drag may change follow intent.
+  const onMomentumEnd = useCallback(
+    (event: { nativeEvent: NativeScrollEvent }) => {
+      if (!dragged.current) return;
+      dragged.current = false;
+      onScrollEndDrag(event);
+    },
+    [onScrollEndDrag],
   );
   const followArrival = motion.followArrival;
   const lastRowId = useRef<string | null>(null);
@@ -2475,8 +2452,8 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
     const previousIndex = rows.findLastIndex((row) => row.id === previousId);
     const firstNew = previousIndex >= 0 ? rows[previousIndex + 1] : undefined;
-    if (firstNew) followArrival(firstNew.id, previousIndex === tailIndex);
-  }, [rows, tailIndex, watchesArrivals, historyVisible, followsEnd, followArrival]);
+    if (firstNew) followArrival(firstNew.id);
+  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival]);
   const list = useMemo(
     () => (
       <KeyboardAwareLegendList
@@ -2494,7 +2471,8 @@ export const ChatMessageList = memo(function ChatMessageList({
         experimental_adaptiveRender={ADAPTIVE_RENDER}
         experimental_hideItemsUntilMeasured
         initialScrollAtEnd={listStartsAtEnd}
-        anchoredEndSpace={anchoredEndSpace}
+        refScrollView={motion.scrollViewRef}
+        decelerationRate="normal"
         maintainVisibleContentPosition={KEEP_VISIBLE_POSITION}
         maintainScrollAtEnd={followsEnd ? FOLLOW_END : false}
         sharedValues={sharedValues}
@@ -2516,7 +2494,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         onLayout={onViewportLayout}
         onScrollBeginDrag={onScrollBeginDrag}
         onScrollEndDrag={onScrollEndDrag}
-        onMomentumScrollEnd={onScrollEndDrag}
+        onMomentumScrollEnd={onMomentumEnd}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={LIST_HEADER}
         ListFooterComponent={LIST_FOOTER}
@@ -2531,7 +2509,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       estimatedListSize,
       drawDistance,
       listStartsAtEnd,
-      anchoredEndSpace,
+      motion.scrollViewRef,
       followsEnd,
       sharedValues,
       composerHeight,
@@ -2544,6 +2522,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       onViewportLayout,
       onScrollBeginDrag,
       onScrollEndDrag,
+      onMomentumEnd,
     ],
   );
   const listHeader = (
@@ -2585,10 +2564,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
   const listFooter = (
     <>
-      <Animated.View
-        style={[motion.responseStyle, activitySpace.minHeight ? { minHeight: activitySpace.minHeight } : null]}
-        onLayout={activitySpace.onLayout}
-      >
+      <Animated.View>
         {activityRows.map((spec) => (
           <ChatActivityRow
             key={spec.key}
@@ -2628,8 +2604,15 @@ export const ChatMessageList = memo(function ChatMessageList({
   const pullStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -(pullShift?.get() ?? 0) }] }));
   const body = (
     <Animated.View
-      onTouchStart={selectingMessageId ? onTouchStart : undefined}
-      onTouchEnd={selectingMessageId ? onTouchEnd : undefined}
+      onTouchStart={(event) => {
+        motion.interrupt();
+        if (selectingMessageId) onTouchStart(event);
+      }}
+      onTouchEnd={(event) => {
+        motion.resumeTouch();
+        if (selectingMessageId) onTouchEnd(event);
+      }}
+      onTouchCancel={motion.resumeTouch}
       style={[{ flex: 1 }, historyState === "ready" ? motion.historyStyle : undefined, pullStyle]}
       accessibilityElementsHidden={accessibilityHidden || (historyState === "ready" && !motion.historyVisible)}
       importantForAccessibility={

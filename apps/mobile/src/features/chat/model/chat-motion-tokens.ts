@@ -1,13 +1,14 @@
 import { Easing, ReduceMotion } from "react-native-reanimated";
 
 // One set of timings for everything that moves in a chat, so sends, replies, the latest button and
-// the composer share one rhythm. Curves decelerate without overshoot. List scrolls stay on the
-// native scroll animation, which has no adjustable duration.
+// the composer share one rhythm. Curves decelerate without overshoot. The scroll view interpolates changes in content height on the UI thread.
 export const CHAT_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 export const CHAT_EASE_IN_OUT = Easing.bezier(0.45, 0, 0.25, 1);
 
 export const CHAT_MOTION = {
   bubbleIn: 220,
+  sendPush: 300,
+  batch: 320,
   composerResize: 240,
   replyMorph: 260,
   streamGrow: 120,

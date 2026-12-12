@@ -26,7 +26,7 @@ import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat
 import { ChatHeader } from "@/features/chat/components/chat-header";
 import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
-import { CHAT_SYNC_STATUS_LIFT, ChatSyncStatus, useChatSyncShown } from "@/features/chat/components/chat-sync-status";
+import { ChatSyncStatus, useChatSyncShown } from "@/features/chat/components/chat-sync-status";
 import type { ChatThreadMenu } from "@/features/chat/components/chat-thread-menu";
 import type { ComposerContextMeter } from "@/features/chat/components/composer-context-ring";
 import { DraftedChatComposer } from "@/features/chat/components/drafted-chat-composer";
@@ -73,6 +73,7 @@ import type { MobileAgentActivity } from "@/features/workspace/model/agent-activ
 import type { PendingApproval } from "@/features/workspace/model/pending-approvals";
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { showsOnline } from "@/features/workspace/model/server-status";
+import { RetryLine } from "@/shared/components/states/state-views";
 import { haptics } from "@/shared/lib/haptics";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
@@ -158,6 +159,7 @@ export interface ChatViewProps {
   markUnreadMessageIds?: ReadonlySet<string>;
   togglePin?: (messageId: string, pinned: boolean) => Promise<void>;
   pinnedMessageIds?: ReadonlySet<string>;
+  unreadCount?: number;
   unreadLineMessageIds?: ReadonlySet<string> | null;
   sendToChannel?: {
     channels: readonly { id: string; name: string }[];
@@ -275,6 +277,7 @@ export function ChatView({
   markUnreadMessageIds,
   togglePin,
   pinnedMessageIds,
+  unreadCount = 0,
   unreadLineMessageIds = null,
   sendToChannel,
   questionForm,
@@ -914,9 +917,19 @@ export function ChatView({
     server?.initialConnectionPending,
   ]);
 
-  const seesLatest = !detached && (atLatest || (motion.historyVisible && !motion.userScrolled));
+  const seesLatest =
+    !detached &&
+    motion.historyVisible &&
+    atLatest &&
+    !motion.farFromLatest &&
+    !historyLoadFailed &&
+    !catchingUp &&
+    !server?.resuming;
   useEffect(() => {
-    if (!sendingMessage && isFocused && appActive && seesLatest && serverOnline && readBoundary) markRead();
+    if (sendingMessage || !isFocused || !appActive || !seesLatest || !serverOnline || !readBoundary) return;
+    // A resume can advance the server boundary before the held list is visible.
+    const timer = setTimeout(markRead, 350);
+    return () => clearTimeout(timer);
   }, [sendingMessage, isFocused, appActive, seesLatest, serverOnline, readBoundary, markRead]);
 
   const menuOpenValue = useSharedValue(false);
@@ -1291,6 +1304,21 @@ export function ChatView({
                   foreground={String(foreground)}
                 />
               ) : null}
+              {ready && historyLoadFailed && serverOnline ? (
+                <View
+                  className="absolute inset-x-4 rounded-2xl px-3 py-2"
+                  style={{ top: insets.top + 64, zIndex: 11, backgroundColor: fieldBackground }}
+                >
+                  <RetryLine
+                    message={t("mobile.chat.history.loadFailed")}
+                    onRetry={fetchHistory}
+                    retrying={catchingUp}
+                  />
+                </View>
+              ) : null}
+              {!historyLoadFailed && serverOnline ? (
+                <ChatSyncStatus shown={syncShown} top={insets.top + 64} background={fieldBackground} />
+              ) : null}
               <ChatMessageList
                 bubbleSurface={String(chatBackground)}
                 swipeGesture={target.kind === "agent" ? swipeForwardGesture : undefined}
@@ -1317,7 +1345,7 @@ export function ChatView({
                           ? "error"
                           : "loading"
                 }
-                catchingUp={catchingUp}
+                catchingUp={catchingUp || server?.resuming === true}
                 appActive={appActive}
                 activeTurnId={activeTurnId}
                 turnSummaries={turnSummaries}
@@ -1388,11 +1416,15 @@ export function ChatView({
                 motion.historyVisible &&
                 messages.length > 0 ? (
                   <ChatLatestButton
-                    accessibilityLabel={t("mobile.chat.scrollToLatest")}
+                    accessibilityLabel={
+                      unreadCount
+                        ? [t("mobile.chat.scrollToLatest"), t("mobile.chat.unread.lineLabel"), unreadCount].join(" ")
+                        : t("mobile.chat.scrollToLatest")
+                    }
                     color={String(foreground)}
                     fallbackBackground={fieldBackground}
                     liquidGlassAvailable={liquidGlassAvailable}
-                    lift={syncShown ? CHAT_SYNC_STATUS_LIFT : 0}
+                    count={unreadCount}
                     onPress={() => showLatest(true)}
                   />
                 ) : null}
@@ -1405,7 +1437,6 @@ export function ChatView({
                         : null
                     }
                   />
-                  <ChatSyncStatus shown={syncShown} background={fieldBackground} />
                 </View>
                 {showBrowserRequests
                   ? chatBrowserRequests

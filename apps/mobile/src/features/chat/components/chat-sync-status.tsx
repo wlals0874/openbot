@@ -6,9 +6,6 @@ import { ConnectionStatusReveal } from "@/features/workspace/components/connecti
 import { useText } from "@/shared/lib/text";
 
 const SYNC_STATUS_HIDE_GRACE_MS = 300;
-// How far the status reaches above the composer, so the latest button can step over it.
-export const CHAT_SYNC_STATUS_LIFT = 28;
-
 export function useChatSyncShown(syncing: boolean): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -20,7 +17,7 @@ export function useChatSyncShown(syncing: boolean): boolean {
 
 function ChatSyncStatusText({ background }: { background: ViewStyle["backgroundColor"] }) {
   const { t } = useText();
-  const label = t("mobile.chat.history.syncing");
+  const label = `${t("mobile.chat.history.syncing")}…`;
   return (
     <View
       accessible
@@ -40,13 +37,19 @@ function ChatSyncStatusText({ background }: { background: ViewStyle["backgroundC
   );
 }
 
-// Floats above the composer over the chat rather than pushing the composer up, so a quick sync
-// doesn't move anything.
-export function ChatSyncStatus({ shown, background }: { shown: boolean; background: ViewStyle["backgroundColor"] }) {
+export function ChatSyncStatus({
+  shown,
+  background,
+  top,
+}: {
+  top: number;
+  shown: boolean;
+  background: ViewStyle["backgroundColor"];
+}) {
   return (
     <View
       pointerEvents="none"
-      style={{ position: "absolute", left: 0, right: 0, bottom: "100%", alignItems: "center", paddingBottom: 4 }}
+      style={{ position: "absolute", left: 0, right: 0, top, zIndex: 11, alignItems: "center", paddingBottom: 4 }}
     >
       <ConnectionStatusReveal value={shown ? true : null} collapseOnHide>
         {() => <ChatSyncStatusText background={background} />}

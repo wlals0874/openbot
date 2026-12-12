@@ -1,8 +1,8 @@
 import { GlassView } from "expo-glass-effect";
+import { Typography } from "heroui-native";
 import ArrowDown from "lucide-react-native/icons/arrow-down";
 import { Pressable, type ViewStyle } from "react-native";
 import Animated, {
-  cubicBezier,
   Keyframe,
   ReduceMotion,
   useAnimatedStyle,
@@ -21,7 +21,7 @@ import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 
 const SIZE = 36;
-const LIFT_EASE = cubicBezier(0.23, 1, 0.32, 1);
+
 const TOUCH = 48;
 
 const LATEST_IN = new Keyframe({
@@ -44,14 +44,14 @@ export function ChatLatestButton({
   color,
   fallbackBackground,
   liquidGlassAvailable,
-  lift = 0,
+  count = 0,
   onPress,
 }: {
   accessibilityLabel: string;
   color: string;
   fallbackBackground: ViewStyle["backgroundColor"];
   liquidGlassAvailable: boolean;
-  lift?: number;
+  count?: number;
   onPress: () => void;
 }) {
   const reducedMotion = useReducedMotion();
@@ -63,52 +63,52 @@ export function ChatLatestButton({
       exiting={reducedMotion ? undefined : LATEST_OUT}
       className="absolute -top-14 self-center"
     >
-      <Animated.View
-        style={{
-          transform: [{ translateY: -lift }],
-          transitionProperty: "transform",
-          transitionDuration: reducedMotion ? 0 : CHAT_MOTION.composerResize,
-          transitionTimingFunction: LIFT_EASE,
+      <Pressable
+        accessibilityLabel={accessibilityLabel}
+        accessibilityRole="button"
+        style={{ width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" }}
+        onPress={() => {
+          if (!reducedMotion) {
+            scale.set(
+              withSequence(
+                withTiming(CHAT_SCALE.latestPressed, chatTiming(CHAT_MOTION.latestPress)),
+                withTiming(1, chatTiming(CHAT_MOTION.latestPress, CHAT_EASE_IN_OUT)),
+              ),
+            );
+          }
+          void haptics.impact("light");
+          onPress();
         }}
       >
-        <Pressable
-          accessibilityLabel={accessibilityLabel}
-          accessibilityRole="button"
-          style={{ width: TOUCH, height: TOUCH, alignItems: "center", justifyContent: "center" }}
-          onPress={() => {
-            if (!reducedMotion) {
-              scale.set(
-                withSequence(
-                  withTiming(CHAT_SCALE.latestPressed, chatTiming(CHAT_MOTION.latestPress)),
-                  withTiming(1, chatTiming(CHAT_MOTION.latestPress, CHAT_EASE_IN_OUT)),
-                ),
-              );
-            }
-            void haptics.impact("light");
-            onPress();
-          }}
-        >
-          <Animated.View style={pressStyle}>
-            <GlassView
-              glassEffectStyle={{ style: liquidGlassAvailable ? "regular" : "none", animate: false }}
-              isInteractive={false}
-              pointerEvents="none"
-              style={{
-                alignItems: "center",
-                backgroundColor: liquidGlassAvailable ? "transparent" : fallbackBackground,
-                borderCurve: "continuous",
-                borderRadius: SIZE / 2,
-                height: SIZE,
-                justifyContent: "center",
-                overflow: "hidden",
-                width: SIZE,
-              }}
+        <Animated.View style={pressStyle}>
+          <GlassView
+            glassEffectStyle={{ style: liquidGlassAvailable ? "regular" : "none", animate: false }}
+            isInteractive={false}
+            pointerEvents="none"
+            style={{
+              alignItems: "center",
+              backgroundColor: liquidGlassAvailable ? "transparent" : fallbackBackground,
+              borderCurve: "continuous",
+              borderRadius: SIZE / 2,
+              height: SIZE,
+              justifyContent: "center",
+              overflow: "hidden",
+              width: SIZE,
+            }}
+          >
+            <ArrowDown color={color} size={18} />
+          </GlassView>
+          {count > 0 ? (
+            <Typography.Paragraph
+              type="body-xs"
+              className="absolute -right-3 -top-1 rounded-full bg-accent px-1.5 text-accent-foreground"
+              numberOfLines={1}
             >
-              <ArrowDown color={color} size={18} />
-            </GlassView>
-          </Animated.View>
-        </Pressable>
-      </Animated.View>
+              {count > 99 ? "99+" : count}
+            </Typography.Paragraph>
+          ) : null}
+        </Animated.View>
+      </Pressable>
     </Animated.View>
   );
 }

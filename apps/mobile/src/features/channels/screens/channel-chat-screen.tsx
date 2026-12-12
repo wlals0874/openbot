@@ -399,6 +399,7 @@ function ChannelChat({
       onSelectQuestion={selectPrompt}
       approvals={approvals}
       channelThreadIds={threadIds}
+      unreadCount={summary?.unreadCount ?? 0}
       unreadLineMessageIds={unreadLineMessageIds}
       focusMessageId={
         opensAtQuestion

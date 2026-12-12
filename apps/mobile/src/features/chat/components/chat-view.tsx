@@ -188,9 +188,11 @@ export interface ChatViewProps {
   loadOlder: () => void;
   focusMessageId?: string | null;
   focusUnread?: boolean;
+  focusOffset?: number | null;
   holdOpening?: boolean;
   catchingUp?: boolean;
   onFocusPlaced?: () => void;
+  placeKey?: string | null;
   detached?: boolean;
   showLatestMessages?: () => Promise<void>;
   onLeave: () => void;
@@ -300,9 +302,11 @@ export function ChatView({
   loadOlder,
   focusMessageId = null,
   focusUnread = false,
+  focusOffset = null,
   holdOpening = false,
   catchingUp = false,
   onFocusPlaced,
+  placeKey = null,
   detached = false,
   showLatestMessages,
   onLeave: leaveConversation,
@@ -1363,7 +1367,9 @@ export function ChatView({
                 onRetryHistory={fetchHistory}
                 focusMessageId={focusMessageId}
                 focusUnread={focusUnread}
+                focusOffset={focusOffset}
                 onFocusPlaced={onFocusPlaced}
+                placeKey={placeKey}
                 upload={listUpload}
                 outboxStatuses={outboxStatuses}
               />

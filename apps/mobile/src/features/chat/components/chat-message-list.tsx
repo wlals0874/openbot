@@ -36,6 +36,7 @@ import {
 import {
   AccessibilityInfo,
   type GestureResponderEvent,
+  type NativeScrollEvent,
   Pressable,
   StyleSheet,
   useWindowDimensions,
@@ -109,6 +110,7 @@ import {
   firstChatRowOf,
   indexChatMessages,
 } from "@/features/chat/model/chat-messages";
+import { rememberChatPlace } from "@/features/chat/model/chat-scroll-memory";
 import type { TurnStepsSummary } from "@/features/chat/model/turn-thinking";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
 import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
@@ -337,7 +339,9 @@ interface ChatMessageListProps {
   outboxStatuses?: ReadonlyMap<string, OutboxRowStatus>;
   focusMessageId?: string | null;
   focusUnread?: boolean;
+  focusOffset?: number | null;
   onFocusPlaced?: () => void;
+  placeKey?: string | null;
 }
 
 type ChatUpload = NonNullable<ChatMessageListProps["upload"]>;
@@ -1708,7 +1712,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   onDismissSelection,
   focusMessageId = null,
   focusUnread = false,
+  focusOffset = null,
   onFocusPlaced,
+  placeKey = null,
   swipeGesture,
   pullShift,
   pullGesture,
@@ -1879,15 +1885,16 @@ export const ChatMessageList = memo(function ChatMessageList({
   useFoldScrollAnchor(motion.listRef);
   const [placedFocus, setPlacedFocus] = useState<string | null>(null);
   const focusId = historyState === "ready" && focusIndex >= 0 ? (rows[focusIndex]?.id ?? null) : null;
-  const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced });
+  const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced, focusOffset });
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const [highlightShown] = useState(() => new Set<string>());
   const highlightColor = String(useCSSVariable("--openbot-accent"));
   useEffect(() => {
     if (!focusId || !motion.listPlaced || placedFocus === focusId) return;
     setPlacedFocus(focusId);
-    void focusHandlers.current.openAt(focusIndex, focusUnread).then(() => {
-      if (!focusUnread) setHighlightedRowId(focusId);
+    const offset = focusUnread ? null : focusHandlers.current.focusOffset;
+    void focusHandlers.current.openAt(focusIndex, focusUnread, offset ?? undefined).then(() => {
+      if (!focusUnread && offset === null) setHighlightedRowId(focusId);
       focusHandlers.current.onFocusPlaced?.();
     });
   }, [focusId, focusIndex, focusUnread, motion.listPlaced, placedFocus, focusHandlers]);
@@ -2402,9 +2409,42 @@ export const ChatMessageList = memo(function ChatMessageList({
     keyboardLiftBehavior,
     onContentSizeChange,
     onViewportLayout,
-    onScrollBeginDrag,
-    onScrollEndDrag,
+    onScrollBeginDrag: followScrollBegin,
+    onScrollEndDrag: followScrollEnd,
   } = motion;
+  const atBottom = motion.atBottom;
+  // Only a place the person scrolled to is worth keeping, not where opening or a jump left the list.
+  const placeMoved = useRef<string | null>(null);
+  useEffect(() => {
+    if (placeKey && atBottom) rememberChatPlace(placeKey, null);
+  }, [placeKey, atBottom]);
+  const onScrollBeginDrag = useCallback(() => {
+    placeMoved.current = placeKey;
+    followScrollBegin();
+  }, [followScrollBegin, placeKey]);
+  const onScrollEndDrag = useCallback(
+    (event: { nativeEvent: Pick<NativeScrollEvent, "contentOffset"> }) => {
+      followScrollEnd(event);
+      if (!placeKey || placeMoved.current !== placeKey) return;
+      const state = listRef.current?.getState();
+      if (!state || state.isAtEnd) {
+        rememberChatPlace(placeKey, null);
+        return;
+      }
+      // Keep the first message under the header so reopening this chat lands where it was left.
+      const top = state.scroll + header;
+      for (let index = Math.max(0, state.start); index < listRows.length; index += 1) {
+        const position = state.positionAtIndex(index);
+        if (position > state.scroll + state.scrollLength) break;
+        const row = listRows[index];
+        const size = state.sizeAtIndex(index);
+        if (row?.kind !== "message" || !(size > 0) || position + size <= top) continue;
+        rememberChatPlace(placeKey, { messageId: row.id, offset: position - state.scroll });
+        return;
+      }
+    },
+    [followScrollEnd, placeKey, listRef, header, listRows],
+  );
   const followArrival = motion.followArrival;
   const lastRowId = useRef<string | null>(null);
   useLayoutEffect(() => {

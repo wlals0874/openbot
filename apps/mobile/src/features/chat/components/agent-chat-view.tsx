@@ -43,6 +43,7 @@ import {
   withFailureReasons,
   withQuestionContext,
 } from "../model/chat-messages";
+import { chatPlace, chatPlaceKey } from "../model/chat-scroll-memory";
 import { requestComposerFocus, requestComposerText } from "../model/composer-requests";
 import { messageActionsOpen } from "../model/message-actions-sheet";
 import { useAgentMentionReferences } from "../model/use-agent-mention-references";
@@ -234,12 +235,14 @@ export function MobileChatView({
   );
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const [catchingUp, setCatchingUp] = useState(false);
-  const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean } | null>(() =>
-    focusMessageId
-      ? { messageId: focusMessageId, loaded: false, unread: false }
-      : firstUnreadMessageId
-        ? { messageId: firstUnreadMessageId, loaded: false, unread: true }
-        : null,
+  const placeKey = chatPlaceKey(agent.serverId, agent.id);
+  const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean; offset?: number } | null>(
+    () => {
+      if (focusMessageId) return { messageId: focusMessageId, loaded: false, unread: false };
+      if (firstUnreadMessageId) return { messageId: firstUnreadMessageId, loaded: false, unread: true };
+      const place = online ? chatPlace(placeKey) : undefined;
+      return place ? { messageId: place.messageId, loaded: false, unread: false, offset: place.offset } : null;
+    },
   );
   const focusRef = useRef(focus);
   focusRef.current = focus;
@@ -288,6 +291,11 @@ export function MobileChatView({
         }
         if (request.current === id)
           setFocus((current) => (current?.messageId === pending.messageId ? { ...current, loaded: true } : current));
+        return;
+      }
+      if (messageId && !stored() && pending?.offset !== undefined) {
+        if (request.current === id) setFocus(null);
+        await readLatest();
         return;
       }
       if (messageId && !stored()) {
@@ -563,9 +571,11 @@ export function MobileChatView({
       loadOlder={loadOlder}
       focusMessageId={focus && (!focus.unread || focus.loaded) ? focus.messageId : null}
       focusUnread={focus?.unread ?? false}
+      focusOffset={focus?.offset ?? null}
       holdOpening={focus !== null && online}
       catchingUp={catchingUp}
       onFocusPlaced={clearFocus}
+      placeKey={placeKey}
       detached={detached}
       showLatestMessages={showLatestMessages}
       onLeave={onLeave}

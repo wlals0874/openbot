@@ -231,7 +231,10 @@ const USER_ROW_ORIGIN = { transformOrigin: "100% 100%" } as const;
 const PROGRESS_UPDATE_ENTRANCE = FadeIn.duration(CHAT_MOTION.bubbleIn)
   .easing(CHAT_EASE_OUT)
   .reduceMotion(ReduceMotion.System);
-const REPLY_APPEAR = { duration: CHAT_MOTION.bubbleIn, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.Never };
+// The reply bubble grows out of the waiting row: its surface fades in from slightly small at the
+// corner nearest the avatar.
+const REPLY_APPEAR = { duration: CHAT_MOTION.replyMorph, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.Never };
+const REPLY_ORIGIN = { transformOrigin: "0% 0%" } as const;
 const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 
 function ChatBubble({
@@ -248,18 +251,28 @@ function ChatBubble({
   className: string;
   style: ComponentProps<typeof Animated.View>["style"];
 }>) {
+  const reducedMotion = useReducedMotion();
   const shown = useSharedValue(collapsed ? 0 : 1);
   useLayoutEffect(() => {
     shown.set(collapsed ? 0 : withTiming(1, REPLY_APPEAR));
   }, [collapsed, shown]);
-  const background = useAnimatedStyle(() => ({ opacity: shown.get() }));
+  const background = useAnimatedStyle(() => ({
+    opacity: shown.get(),
+    transform: [{ scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get() }],
+  }));
   return (
     <Animated.View className={className} style={[style, BUBBLE_CORNER]}>
       {agent ? (
         <Animated.View
           pointerEvents="none"
           className={fill ? undefined : "bg-control/60"}
-          style={[BUBBLE_CORNER, StyleSheet.absoluteFill, fill ? { backgroundColor: fill } : null, background]}
+          style={[
+            BUBBLE_CORNER,
+            StyleSheet.absoluteFill,
+            REPLY_ORIGIN,
+            fill ? { backgroundColor: fill } : null,
+            background,
+          ]}
         />
       ) : null}
       {children}

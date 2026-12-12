@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LayoutChangeEvent } from "react-native";
+import { CHAT_MOTION } from "@/features/chat/model/chat-motion-tokens";
 
-const ACTIVITY_HOLD_MS = 260;
+const ACTIVITY_HOLD_MS = CHAT_MOTION.replyMorph;
 const NO_ROWS: readonly never[] = [];
 
 export function useActivityPresence<T>(

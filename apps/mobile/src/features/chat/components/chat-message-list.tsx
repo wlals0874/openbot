@@ -49,7 +49,6 @@ import Animated, {
   Easing,
   Extrapolation,
   FadeIn,
-  FadeInDown,
   interpolate,
   Keyframe,
   ReduceMotion,
@@ -110,7 +109,7 @@ import {
   firstChatRowOf,
   indexChatMessages,
 } from "@/features/chat/model/chat-messages";
-import { CHAT_EASE_OUT, CHAT_MOTION } from "@/features/chat/model/chat-motion-tokens";
+import { CHAT_EASE_OUT, CHAT_MOTION, CHAT_SCALE } from "@/features/chat/model/chat-motion-tokens";
 import { rememberChatPlace } from "@/features/chat/model/chat-scroll-memory";
 import type { TurnStepsSummary } from "@/features/chat/model/turn-thinking";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
@@ -220,10 +219,15 @@ const ADAPTIVE_RENDER = { enterVelocity: 1.5, exitVelocity: 0.5 };
 const KEEP_VISIBLE_POSITION = { data: true, size: true };
 const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true } };
 
-const USER_MESSAGE_ENTRANCE = FadeInDown.duration(240)
-  .easing(Easing.bezier(0.23, 1, 0.32, 1))
-  .withInitialValues({ opacity: 0, transform: [{ translateY: 12 }] })
+// A sent bubble settles in place while the list makes room for it, instead of flying up from the
+// composer.
+const USER_MESSAGE_ENTRANCE = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: CHAT_SCALE.bubbleFrom }] },
+  100: { opacity: 1, transform: [{ scale: 1 }], easing: CHAT_EASE_OUT },
+})
+  .duration(CHAT_MOTION.bubbleIn)
   .reduceMotion(ReduceMotion.System);
+const USER_ROW_ORIGIN = { transformOrigin: "100% 100%" } as const;
 const PROGRESS_UPDATE_ENTRANCE = FadeIn.duration(CHAT_MOTION.bubbleIn)
   .easing(CHAT_EASE_OUT)
   .reduceMotion(ReduceMotion.System);
@@ -920,7 +924,11 @@ const MessageRow = memo(function MessageRow({
         className={
           message.author === "user" ? "max-w-full items-end self-end gap-2" : "max-w-full items-start self-start gap-2"
         }
-        style={[{ borderCurve: "circular" }, isFirstUser ? firstMessageStyle : undefined]}
+        style={[
+          { borderCurve: "circular" },
+          message.author === "user" ? USER_ROW_ORIGIN : undefined,
+          isFirstUser ? firstMessageStyle : undefined,
+        ]}
       >
         {memberColor && message.sender ? (
           <Typography.Paragraph type="body-xs" className="shrink px-1" numberOfLines={1} style={{ color: memberColor }}>

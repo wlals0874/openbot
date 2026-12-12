@@ -162,6 +162,7 @@ export interface ChatComposerProps {
   contextMeter?: ComposerContextMeter;
   promptSuggestion?: string | null;
   onPromptSuggestionUsed?: () => void;
+  keepsKeyboardOnSend?: boolean;
 }
 
 const NO_FILES: ChatAttachments["items"] = [];
@@ -235,6 +236,7 @@ export const ChatComposer = memo(function ChatComposer({
   contextMeter,
   promptSuggestion = null,
   onPromptSuggestionUsed,
+  keepsKeyboardOnSend = false,
 }: ChatComposerProps) {
   const { t, format, sourceText } = useText();
   const still = useSharedValue(0);
@@ -717,7 +719,12 @@ export const ChatComposer = memo(function ChatComposer({
       return false;
     }
     onPromptSuggestionUsed?.();
-    if (fieldFocused) input?.blur();
+    if (fieldFocused) {
+      // Blurring commits a half-typed Korean syllable, which the gate then drops; focusing again in
+      // the same tick keeps the keyboard up for the next message.
+      input?.blur();
+      if (keepsKeyboardOnSend && !leaveAfterSend.current) input?.focus();
+    }
     return accepted;
   }
 

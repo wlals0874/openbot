@@ -1079,7 +1079,6 @@ export function ChatView({
     setSelection(null);
     if (detached) showLatest(false);
     if (!sendsToQueue && ready) motion.beginSend();
-    Keyboard.dismiss();
     void haptics.impact();
     setShowStarter(false);
     return outbox.add(
@@ -1533,6 +1532,7 @@ export function ChatView({
                   />
                 ) : (
                   <DraftedChatComposer
+                    keepsKeyboardOnSend={!answersQuestion}
                     draftChat={draftChat}
                     editDraft={editDraft}
                     sendRetryVersion={sendRetryVersion}

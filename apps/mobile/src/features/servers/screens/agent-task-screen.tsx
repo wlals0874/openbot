@@ -527,7 +527,7 @@ function AgentTaskChat({
     }
     setDraft("");
     setSendError(null);
-    Keyboard.dismiss();
+    if (isDraft || answersQuestion) Keyboard.dismiss();
     void haptics.impact();
     if (answersQuestion && files.length === 0) {
       return questionForm.answerText(mentionDraft(text).text);
@@ -856,6 +856,7 @@ function AgentTaskChat({
             />
           ) : (
             <ChatComposer
+              keepsKeyboardOnSend={!isDraft && !answersQuestion}
               sendRetryVersion={0}
               replyTarget={null}
               replyFocusVersion={0}

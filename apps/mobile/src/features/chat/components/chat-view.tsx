@@ -688,6 +688,9 @@ export function ChatView({
         setAwaitingTurn(true);
       }
   }, [outboxMessages, target.kind]);
+  // A chat opened from the cache before its server is back still gets a page of history later;
+  // keep following the end until that sync has had its turn, unless the person scrolls first.
+  const syncPending = ready && (!showsOnline(server) || server?.resuming === true);
   const motion = useChatMotion(
     insets.top + 84,
     keyboardOffset,
@@ -696,7 +699,7 @@ export function ChatView({
     lastUserId,
     questionForm?.question ? (questionForm.messageId ?? null) : null,
     holdOpening,
-    catchingUp,
+    catchingUp || syncPending,
   );
   const atLatest = motion.atLatest;
   const showLatest = (pin: boolean) => {

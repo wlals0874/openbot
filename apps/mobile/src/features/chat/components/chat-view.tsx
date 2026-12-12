@@ -26,7 +26,7 @@ import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat
 import { ChatHeader } from "@/features/chat/components/chat-header";
 import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
-import { ChatSyncStatus } from "@/features/chat/components/chat-sync-status";
+import { CHAT_SYNC_STATUS_LIFT, ChatSyncStatus, useChatSyncShown } from "@/features/chat/components/chat-sync-status";
 import type { ChatThreadMenu } from "@/features/chat/components/chat-thread-menu";
 import type { ComposerContextMeter } from "@/features/chat/components/composer-context-ring";
 import { DraftedChatComposer } from "@/features/chat/components/drafted-chat-composer";
@@ -714,6 +714,7 @@ export function ChatView({
   };
   const liquidGlassAvailable = isLiquidGlassAvailable() && !reducedTransparency;
   const serverOnline = showsOnline(server);
+  const syncShown = useChatSyncShown(ready && serverOnline && (server?.resuming === true || catchingUp));
   const dictation = useComposerDictation({
     enabled: isFocused && serverOnline && canSend && !readOnly && !notice,
     focused: isFocused,
@@ -1391,6 +1392,7 @@ export function ChatView({
                     color={String(foreground)}
                     fallbackBackground={fieldBackground}
                     liquidGlassAvailable={liquidGlassAvailable}
+                    lift={syncShown ? CHAT_SYNC_STATUS_LIFT : 0}
                     onPress={() => showLatest(true)}
                   />
                 ) : null}
@@ -1403,7 +1405,7 @@ export function ChatView({
                         : null
                     }
                   />
-                  <ChatSyncStatus syncing={ready && serverOnline && (server?.resuming === true || catchingUp)} />
+                  <ChatSyncStatus shown={syncShown} background={fieldBackground} />
                 </View>
                 {showBrowserRequests
                   ? chatBrowserRequests

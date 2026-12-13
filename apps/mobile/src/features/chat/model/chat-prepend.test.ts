@@ -133,7 +133,7 @@ describe("putting back a missed prepend", () => {
     expect(prependRefix(prependAnswer(0, 0), 0, 0, false)).toBeNull();
   });
 
-  it("leaves the offset to a finger on the list", () => {
+  it("leaves the offset to a finger on the list or a move of the motion engine", () => {
     expect(prependRefix("missed", 88, 6927, true)).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 # 019 — One owner for the chat list's scroll offset
 
-- **Status**: IN PROGRESS
+- **Status**: DONE
 - **Base**: `99d8b03a0` (stage 2 of the chat motion work, on top of `64ff94765`)
 - **Severity**: HIGH
 - **Category**: Motion, Robustness
@@ -72,3 +72,24 @@ themselves. Line numbers are those of `99d8b03a0`.
 | Row above the view changes height while reading | Library L2-size while our engine does not follow the end. |
 | Open at a row | Ours (O6, O7). |
 | Rotation | Ours (O9). |
+
+## Outcome
+
+- `37c9996cd` turned L1 off as soon as the list showed. That broke the opening: the library's own first
+  placement finished on another path and moved the list after the reveal (simulator, 8 opening scenes:
+  56 one-frame jumps against 11). `4d1a8b956` gives L1 back to the library for the opening settle only
+  (hidden list and the first 600 ms). A waiting question and the latest swap are placed by the engine
+  (`motionDriver` → `place`), and a running spring takes the new end as its target.
+- `liftFrozen` is set in the same frame a push starts, not a frame later through a reaction.
+- The library keeps L2-data (older history put above), L2-size while the engine does not follow the end,
+  L3 and L4 while the engine rests (`liftFreeze`), and L6.
+
+## Patches
+
+| Patch | Verdict | Why |
+|---|---|---|
+| `chat-scroll-memory` (5 min) | Kept | Decides where a chat opens. It writes once, through `openAt`, and meets no other writer. |
+| `onStartReached` defer (3 s at most) | Kept | It is the "older history only while the engine rests" gate. The 3 s cap keeps history loading during a long stream. |
+| `prependRefix` | Kept, now also held while the engine moves | The phone logged misses of 6927 and 10110 pt that the library did not keep. The simulator never misses, so there is no proof it can go. Held during a spring, it no longer meets O1. |
+| `chat-arrival-recheck` | Kept | Not a writer. Rows without a size are read when they are measured, for the arrival stop rules. |
+| `chat-arrival-retry` | Kept | Not a writer. One more look for an arrival held by layout, for the same rules. |

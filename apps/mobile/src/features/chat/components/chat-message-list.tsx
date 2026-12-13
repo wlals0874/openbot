@@ -2903,7 +2903,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         const moved = place.offset - mark.offset;
         const state = listRef.current?.getState();
         const answer = prependAnswer(grew, moved);
-        const refix = prependRefix(answer, place.offset, grew, fingerDown.get());
+        const refix = prependRefix(answer, place.offset, grew, fingerDown.get() || pushing.get());
         diag("chat.prependSettled", {
           answer,
           grew,
@@ -2926,7 +2926,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         );
       });
     },
-    [onContentSizeChange, placeDiag, listRef, fingerDown, scrollOffset],
+    [onContentSizeChange, placeDiag, listRef, fingerDown, pushing, scrollOffset],
   );
   const lastRowId = useRef<string | null>(null);
   const batchStartId = useRef<string | null>(null);

@@ -52,11 +52,6 @@ export function olderLoadStep(stillFrames: number, waited: number, waits: boolea
   return still >= OLDER_STILL_FRAMES || waited >= OLDER_WAIT_MAX_MS ? "load" : still;
 }
 
-export function prependRefix(
-  answer: ReturnType<typeof prependAnswer>,
-  offset: number,
-  grew: number,
-  dragging: boolean,
-) {
-  return answer === "missed" && !dragging ? offset + grew : null;
+export function prependRefix(answer: ReturnType<typeof prependAnswer>, offset: number, grew: number, held: boolean) {
+  return answer === "missed" && !held ? offset + grew : null;
 }

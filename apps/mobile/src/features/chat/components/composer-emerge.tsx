@@ -47,6 +47,7 @@ const MEASURE_FRAMES = 4;
 // Stop watching once the row has stayed clear of the composer this many frames.
 const CLEAR_FRAMES = 20;
 const SHARPEN = Easing.out(Easing.cubic);
+const GONE = { opacity: 0 };
 
 export function ComposerEmerge({
   rise = false,
@@ -71,7 +72,8 @@ export function ComposerEmerge({
   const clear = useSharedValue(0);
   const shown = useSharedValue(1);
   // A leaving row fades where it stands. Once it is gone it keeps its room unseen: a row pushed down
-  // by the reply above it must not show up again at the composer's edge.
+  // by the reply above it must not show up again at the composer's edge. Gone is also set on the view
+  // itself, so it lands in the same commit as the reply that pushes the row down.
   useLayoutEffect(() => {
     if (gone) shown.set(0);
     else shown.set(leaving ? withTiming(0, { duration: WAITING_FADE_MS, reduceMotion: ReduceMotion.Never }) : 1);
@@ -141,7 +143,7 @@ export function ComposerEmerge({
     };
   });
   return (
-    <Animated.View ref={anchorRef} collapsable={false} exiting={exiting}>
+    <Animated.View ref={anchorRef} collapsable={false} exiting={exiting} style={gone ? GONE : undefined}>
       <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
         <Animated.View style={[{ transformOrigin: "0% 0%" }, contentStyle]}>{children}</Animated.View>
       </Animated.View>

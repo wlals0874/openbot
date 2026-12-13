@@ -1,4 +1,5 @@
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
+import type { LegendListProps } from "@legendapp/list/react-native";
 
 import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import type { AgentProviderId } from "@openbot/contracts/agent-providers";
@@ -159,6 +160,7 @@ import { useText } from "@/shared/lib/text";
 import { END_X, lineDirectionStyle, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import { type BubbleTone, bubbleTone } from "../model/bubble-tone";
 import { mentionDraft } from "../model/chat-mentions";
+import { prependAnswer, rowsPutAbove } from "../model/chat-prepend";
 import type { ChatTarget } from "../model/chat-target";
 import {
   type MessageFileTarget,
@@ -244,6 +246,9 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
   return message.kind;
 }
 const ESTIMATED_ROW_SIZE = 150;
+// How long the prepend diagnostic waits for the size change that carries the added rows.
+const PREPEND_SETTLE_MS = 1000;
+const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
 const DRAW_SCREENS = 1;
 const OPENING_DRAW_SCREENS = 0.1;
 const ADAPTIVE_RENDER = { enterVelocity: 1.5, exitVelocity: 0.5 };
@@ -2336,14 +2341,20 @@ export const ChatMessageList = memo(function ChatMessageList({
     const timer = setTimeout(() => setSettlingIds(NO_IDS), SETTLE_TIMEOUT_MS);
     return () => clearTimeout(timer);
   }, [settlingIds]);
-  const onItemSizeChanged = useCallback(({ itemKey }: { itemKey: string }) => {
-    setSettlingIds((current) => {
-      if (!current.has(itemKey)) return current;
-      const next = new Set(current);
-      next.delete(itemKey);
-      return next.size ? next : NO_IDS;
-    });
-  }, []);
+  const historyVisible = motion.historyVisible;
+  const onItemSizeChanged = useCallback<NonNullable<LegendListProps<VisibleMessage>["onItemSizeChanged"]>>(
+    ({ index, itemData, itemKey, previous, size }) => {
+      if (historyVisible && previous === ESTIMATED_ROW_SIZE && Math.abs(size - previous) >= 40)
+        diag("chat.rowEstimate", { index, kind: itemData.kind, previous, size });
+      setSettlingIds((current) => {
+        if (!current.has(itemKey)) return current;
+        const next = new Set(current);
+        next.delete(itemKey);
+        return next.size ? next : NO_IDS;
+      });
+    },
+    [historyVisible],
+  );
   const pendingReveal = awaitingKey !== "" || handoffIds.size > 0 || settlingIds.size > 0;
   const promptController = questionForm?.messageId ? questionForm : undefined;
   const openBranchSource = useLatest(onOpenBranchSource);
@@ -2625,7 +2636,6 @@ export const ChatMessageList = memo(function ChatMessageList({
     [visibleActivityKey, activityCount, thinkingHeld],
   );
 
-  const historyVisible = motion.historyVisible;
   const startReached = useLatest(() => {
     if (historyVisible && canLoadOlder && !olderError) onLoadOlder();
   });
@@ -2736,6 +2746,15 @@ export const ChatMessageList = memo(function ChatMessageList({
   const retryArrival = motion.retryArrival;
   const guardReading = motion.guardReading;
   const firstRowId = useLatest(listRows[0]?.id);
+  // What the list was told during its last data change, kept for the chat.prepend line. It asks
+  // once for each row in view, then again until one may be its anchor.
+  const restoreAsk = useRef<{
+    asked: number;
+    restore: boolean;
+    start: number | null;
+    end: number | null;
+    scroll: number | null;
+  }>(NO_RESTORE_ASK);
   const keepPosition = useMemo(
     () => ({
       data: true,
@@ -2743,10 +2762,78 @@ export const ChatMessageList = memo(function ChatMessageList({
       shouldRestorePosition: () => {
         const first = firstRowId.current;
         const state = listRef.current?.getState();
-        return !state || !first || state.start > 0 || state.indexByKey(first) !== undefined;
+        const restore = !state || !first || state.start > 0 || state.indexByKey(first) !== undefined;
+        restoreAsk.current = {
+          asked: restoreAsk.current.asked + 1,
+          restore,
+          start: state?.start ?? null,
+          end: state?.end ?? null,
+          scroll: state ? Math.round(state.scroll) : null,
+        };
+        return restore;
       },
     }),
     [firstRowId, listRef],
+  );
+  // Diagnostic: history put above the rows. The list has answered the data change by the time this
+  // runs, so the line says what it decided, and chat.prependSettled says whether the offset then
+  // moved with the added height.
+  const placeDiag = motion.placeDiag;
+  const rowsBefore = useRef(listRows);
+  const prependMark = useRef<{ offset: number; content: number; at: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = rowsBefore.current;
+    rowsBefore.current = listRows;
+    const ask = restoreAsk.current;
+    restoreAsk.current = NO_RESTORE_ASK;
+    const above = before === listRows ? null : rowsPutAbove(before, listRows);
+    if (!above) return;
+    const place = placeDiag();
+    const state = listRef.current?.getState();
+    prependMark.current = { offset: place.offset, content: place.content, at: Date.now() };
+    diag("chat.prepend", {
+      before: before.length,
+      after: listRows.length,
+      ...above,
+      ...place,
+      asked: ask.asked,
+      restore: ask.restore,
+      askStart: ask.start,
+      askEnd: ask.end,
+      askScroll: ask.scroll,
+      libScroll: state ? Math.round(state.scroll) : null,
+      libContent: state ? Math.round(state.contentLength) : null,
+      libFollow: state?.isFollowingEnd ?? null,
+      libNearEnd: state?.isWithinMaintainScrollAtEndThreshold ?? null,
+    });
+  }, [listRows, placeDiag, listRef]);
+  const onListContentSize = useCallback(
+    (width: number, height: number) => {
+      onContentSizeChange(width, height);
+      const mark = prependMark.current;
+      if (!mark) return;
+      const grew = Math.round(height) - mark.content;
+      const waited = Date.now() - mark.at;
+      // A size change that isn't the added rows yet is passed over, for a second at most.
+      if (prependAnswer(grew, 0) === "none" && waited < PREPEND_SETTLE_MS) return;
+      prependMark.current = null;
+      // Read a frame later, when the scroll event of a corrected offset has come in.
+      requestAnimationFrame(() => {
+        const place = placeDiag();
+        const moved = place.offset - mark.offset;
+        const state = listRef.current?.getState();
+        diag("chat.prependSettled", {
+          answer: prependAnswer(grew, moved),
+          grew,
+          moved,
+          waited,
+          ...place,
+          content: Math.round(height),
+          libScroll: state ? Math.round(state.scroll) : null,
+        });
+      });
+    },
+    [onContentSizeChange, placeDiag, listRef],
   );
   const lastRowId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -2831,7 +2918,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         alwaysBounceVertical
-        onContentSizeChange={onContentSizeChange}
+        onContentSizeChange={onListContentSize}
         onLayout={onViewportLayout}
         onScrollBeginDrag={onScrollBeginDrag}
         onScrollEndDrag={onScrollEndDrag}
@@ -2863,7 +2950,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       onReady,
       onStartReached,
       contentContainerStyle,
-      onContentSizeChange,
+      onListContentSize,
       onViewportLayout,
       onScrollBeginDrag,
       onScrollEndDrag,
@@ -2975,7 +3062,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         motion.touchEnd();
         if (selectingMessageId) onTouchEnd(event);
       }}
-      onTouchCancel={motion.touchEnd}
+      onTouchCancel={motion.touchCancel}
       style={[{ flex: 1 }, historyState === "ready" ? motion.historyStyle : undefined, pullStyle]}
       accessibilityElementsHidden={accessibilityHidden || (historyState === "ready" && !motion.historyVisible)}
       importantForAccessibility={

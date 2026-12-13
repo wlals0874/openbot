@@ -28,6 +28,7 @@ import {
   readingCandidates,
   stopHolds,
 } from "../model/chat-arrival-policy";
+import { type ArrivalRecheck, arrivalRecheckStep } from "../model/chat-arrival-recheck";
 import {
   ARRIVAL_MEASURE_FRAMES,
   type ArrivalPass,
@@ -35,6 +36,7 @@ import {
   arrivalStays,
   createArrivalRetry,
 } from "../model/chat-arrival-retry";
+import { insetOwned } from "../model/chat-inset-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
 import {
   createMotionQueue,
@@ -52,6 +54,7 @@ import {
   LATEST_SHOW_DISTANCE,
 } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
+import { listReleases, touchInterrupt, touchRedraws } from "../model/chat-touch-policy";
 import { tapResume } from "../model/send-ghost-policy";
 
 export const CHAT_ROW_GAP = 10;
@@ -233,8 +236,9 @@ export function useChatMotion(
   const readGuard = useRef<readonly string[]>([]);
   // The guard the person left behind by going to the latest message: it no longer stops the list.
   const guardReleased = useRef<readonly string[]>([]);
-  // An arrival that stopped on rows not yet measured is read once more when the list lays out.
-  const arrivalRecheck = useRef<number | null>(null);
+  // An arrival that stopped on rows not yet measured is read once more when they are.
+  const arrivalRecheck = useRef<ArrivalRecheck | null>(null);
+  const arrivalRecheckFrame = useRef<number | null>(null);
   // An arrival whose first row the list never had is another case: it is held here, with the way to
   // run its frames again, for one more look when the rows or the layout change.
   const [arrivalRetry] = useState(() => createArrivalRetry<HeldArrival>());
@@ -429,11 +433,21 @@ export function useChatMotion(
   const heldByKeyboard = useSharedValue<MotionRequest | null>(null);
   const momentum = useSharedValue(false);
   const activeRequest = useSharedValue<MotionRequest | null>(null);
-  const [touchActive, setTouchActive] = useState(false);
-  const followsEnd =
-    !touchActive && ((requiredInputId !== null && followingEnd) || (openingFollow && !holdOpening) || pinnedToLatest);
+  // The finger on the list. Only follow-end is drawn from it, so it is a ref the render reads, and
+  // the screen is drawn again only when follow-end changes with it.
+  const touching = useRef(false);
+  const [, drawTouch] = useState(0);
+  const endFollow = (requiredInputId !== null && followingEnd) || (openingFollow && !holdOpening) || pinnedToLatest;
+  const followsEnd = !touching.current && endFollow;
   const nativeEnd = useRef(followsEnd);
   nativeEnd.current = followsEnd;
+  const endFollowNow = useRef(endFollow);
+  endFollowNow.current = endFollow;
+  const setTouch = useCallback((down: boolean) => {
+    const was = touching.current;
+    touching.current = down;
+    if (touchRedraws(was, down, endFollowNow.current)) drawTouch((drawn) => drawn + 1);
+  }, []);
   const [queue] = useState(() => createMotionQueue(requestAnimationFrame, cancelAnimationFrame));
   const revision = useSharedValue(0);
   const serial = useSharedValue(0);
@@ -447,6 +461,9 @@ export function useChatMotion(
     activeRequest.set(null);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = null;
+    if (arrivalRecheckFrame.current !== null) cancelAnimationFrame(arrivalRecheckFrame.current);
+    arrivalRecheckFrame.current = null;
+    arrivalRecheck.current = null;
   }, [queue, revision, heldByKeyboard, activeRequest]);
   useLayoutEffect(
     () => () => {
@@ -478,8 +495,34 @@ export function useChatMotion(
   const keyboardRide = useSharedValue(false);
   const liftFrozen = useSharedValue(false);
   const rideFrom = useSharedValue({ offset: 0, obstruction: 0, target: 0 });
+  // A follow spring also owns the offset when its target already includes the new composer height.
+  // Freeze the native padding correction while they overlap.
+  const insetHold = useSharedValue(false);
   useAnimatedReaction(
-    () => (moving.get() && pushing.get()) || sendHold.get() || keyboardRide.get(),
+    () => ({
+      moving: moving.get(),
+      insetMoving: insetMoving.get(),
+      inset: insetHeight.get(),
+      target: composerHeight.get(),
+      userOwns: interrupted.get() || dragging.get() || momentum.get(),
+    }),
+    (now) => {
+      const previous = insetHold.get();
+      const held = insetOwned(previous, now);
+      if (held === previous) return;
+      insetHold.set(held);
+      scheduleOnRN(diag, "chat.insetHold", {
+        held,
+        moving: now.moving,
+        userOwns: now.userOwns,
+        inset: Math.round(now.inset),
+        composer: Math.round(now.target),
+        offset: Math.round(scrollOffset.get()),
+      });
+    },
+  );
+  useAnimatedReaction(
+    () => (moving.get() && pushing.get()) || sendHold.get() || keyboardRide.get() || insetHold.get(),
     (frozen) => liftFrozen.set(frozen),
   );
   const growth = useRef(false);
@@ -591,11 +634,14 @@ export function useChatMotion(
       if (y !== null) scrollTo(scrollViewRef, 0, y, false);
     },
   );
+  // The queue generation of an open that still places its row, or null.
+  const placing = useRef<number | null>(null);
   const interrupt = useCallback(
     (tap = false) => {
-      navigation.current += 1;
+      const ends = touchInterrupt(tap, interrupted.get(), placing.current === queue.generation());
+      if (ends.navigation) navigation.current += 1;
       if (tap) {
-        if (interrupted.get()) invalidate();
+        if (ends.invalidate) invalidate();
         layoutRevision.current += 1;
         queue.pause(heldByKeyboard.get() ?? activeRequest.get());
         heldByKeyboard.set(null);
@@ -603,37 +649,60 @@ export function useChatMotion(
       } else invalidate();
       interrupted.set(true);
       keyboardRide.set(false);
-      listRef.current?.cancelScroll();
+      if (ends.scroll) listRef.current?.cancelScroll();
       cancelAnimation(position);
       moving.set(false);
     },
     [invalidate, interrupted, keyboardRide, moving, position, queue, heldByKeyboard, activeRequest],
   );
   const resumeAfterTap = useRef(false);
+  // Brings back the rows a go to the latest messages faded out. The swap is declared below.
+  const swapOnTouch = useRef(() => {});
   const touchStart = useCallback(() => {
+    // With chat.drag, tells in what order a touch starts, is cancelled or ends and a drag begins.
+    // follows is whether follow-end is on apart from the touch.
+    diag("chat.touch", {
+      phase: "start",
+      dragging: dragging.get(),
+      momentum: momentum.get(),
+      follows: endFollowNow.current,
+    });
     resumeAfterTap.current =
       followLatest.current && (moving.get() || heldByKeyboard.get() !== null || sendPinned.current);
     setSendLanding(false);
-    setTouchActive(true);
+    if (!touching.current) swapOnTouch.current();
+    setTouch(true);
     momentum.set(false);
     interrupt(true);
-  }, [interrupt, momentum, moving, heldByKeyboard]);
+  }, [interrupt, setTouch, dragging, momentum, moving, heldByKeyboard]);
   const resumeTouch = useCallback(() => {
     interrupted.set(false);
-    setTouchActive(false);
-  }, [interrupted]);
-  const touchEnd = useCallback(() => {
-    resumeTouch();
-    const next = tapResume(
-      queue.resume(),
-      resumeAfterTap.current,
-      dragging.get() || momentum.get(),
-      followLatest.current,
-      pending.current !== null,
-    );
-    if (next) moveTo(next);
-    resumeAfterTap.current = false;
-  }, [resumeTouch, dragging, momentum, moveTo, queue]);
+    setTouch(false);
+  }, [interrupted, setTouch]);
+  const touchEnd = useCallback(
+    (cancelled = false) => {
+      diag("chat.touch", {
+        phase: cancelled ? "cancel" : "end",
+        dragging: dragging.get(),
+        momentum: momentum.get(),
+        follows: endFollowNow.current,
+      });
+      // An open that still places its row keeps the list held, and lets go when the row is placed.
+      if (listReleases(false, placing.current === queue.generation())) resumeTouch();
+      else setTouch(false);
+      const next = tapResume(
+        queue.resume(),
+        resumeAfterTap.current,
+        dragging.get() || momentum.get(),
+        followLatest.current,
+        pending.current !== null,
+      );
+      if (next) moveTo(next);
+      resumeAfterTap.current = false;
+    },
+    [resumeTouch, setTouch, dragging, momentum, moveTo, queue],
+  );
+  const touchCancel = useCallback(() => touchEnd(true), [touchEnd]);
   const previousInputId = useRef(requiredInputId);
   useLayoutEffect(() => {
     const changed = previousInputId.current !== requiredInputId;
@@ -760,6 +829,17 @@ export function useChatMotion(
     },
     [header],
   );
+  const arrivalRoom = useCallback(() => {
+    const m = measurements.current;
+    return m.viewport - m.composer - keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
+  }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
+  const batchEnd = useCallback(
+    (first: number, sizes: readonly (number | undefined)[], measured: boolean, room: number) =>
+      measured && sizes.length >= 3
+        ? first + sizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
+        : endOffset(),
+    [endOffset],
+  );
   // Stopped at the first line, the list stays there while the rest arrives, also after a send.
   const stopReading = useCallback(
     (offset: number) => {
@@ -790,29 +870,56 @@ export function useChatMotion(
     pass.again();
     return true;
   }, [arrivalRetry, queue]);
+  const recheckArrival = useCallback(() => {
+    const recheck = arrivalRecheck.current;
+    if (recheck === null) return false;
+    const list = listRef.current;
+    const state = list?.getState();
+    const index = state?.indexByKey(recheck.first);
+    const sameTail = Boolean(state && state.indexByKey(recheck.last) === state.data.length - 1);
+    const sizes =
+      state && sameTail && index !== undefined
+        ? state.data.slice(index).map((_row, offset): number | undefined => state.sizeAtIndex(index + offset))
+        : null;
+    const step = arrivalRecheckStep(recheck, queue.generation(), followLatest.current, sameTail, sizes);
+    if (step === "wait") return true;
+    if (!list || !state || index === undefined || sizes === null || step === "drop") {
+      arrivalRecheck.current = null;
+      return false;
+    }
+    if (interrupted.get()) return true;
+    const anchor = list.anchorVisibleContent({ key: recheck.first, hold: false });
+    const first = anchor ? state.scroll - anchor.offset : state.positionAtIndex(index) + header;
+    if (!Number.isFinite(first)) return true;
+    arrivalRecheck.current = null;
+    const end = batchEnd(first, sizes, true, arrivalRoom());
+    if (readingStop(end, step.readFrom) !== null) {
+      diag("chat.arrival", { mode: "recheck-stop", end: Math.round(end) });
+      return true;
+    }
+    diag("chat.arrival", { mode: "recheck", end: Math.round(end) });
+    // The provisional stop can still be in the motion queue. Replace it before asking to follow.
+    invalidate();
+    growth.current = true;
+    setStopped(false);
+    setFollowing(true);
+    moveTo({ owner: "arrival", push: true });
+    return true;
+  }, [arrivalRoom, batchEnd, header, interrupted, invalidate, moveTo, queue, readingStop, setFollowing, setStopped]);
   const onContentSizeChange = useCallback(
     (_width: number, height: number) => {
       const previous = measurements.current.content;
       measurements.current.content = height;
       content.set(height);
-      const recheck = arrivalRecheck.current;
-      arrivalRecheck.current = null;
       // A drag that ended near the end made the list follow again: the stop is over.
       if (stoppedAtFirst.current && followLatest.current) setStopped(false);
       if (!shown.current || pending.current || arrivalFrame.current !== null) return;
       // Until a held arrival has had its look, the list stays where it is.
       if (retryArrival()) return;
-      // Rows that had no size when the list stopped for them are measured now. When they fit after
-      // all and the person hasn't moved the list, it goes on to the end.
-      if (recheck !== null && recheck === queue.generation() && !followLatest.current) {
-        if (readingStop(endOffset()) !== null) return;
-        diag("chat.arrival", { mode: "recheck", end: Math.round(endOffset()) });
-        growth.current = true;
-        setStopped(false);
-        setFollowing(true);
-        moveTo({ owner: "arrival", push: true });
-        return;
-      }
+      // Rows that had no size when the list stopped for them are read when they are measured, not
+      // on the first change of the content, which can be the composer or a row far above. When they
+      // fit after all and the person hasn't moved the list, it goes on to the end.
+      if (recheckArrival()) return;
       if (!followLatest.current || !(growth.current || sendPinned.current) || height <= previous) return;
       // A reply that grows past the room stops with its first line under the header.
       const stop = readingStop(endOffset());
@@ -823,7 +930,7 @@ export function useChatMotion(
       }
       moveTo({ owner: "growth", push: Date.now() < sendUntil.current });
     },
-    [content, moveTo, queue, endOffset, readingStop, stopReading, setStopped, setFollowing, retryArrival],
+    [content, moveTo, endOffset, readingStop, stopReading, setStopped, recheckArrival, retryArrival],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -1034,6 +1141,10 @@ export function useChatMotion(
         moving: moving.get(),
         pushing: pushing.get(),
         keyboardMoving: keyboardMoving.get(),
+        owner: activeRequest.get()?.owner ?? null,
+        insetMoving: insetMoving.get(),
+        liftFrozen: liftFrozen.get(),
+        composer: Math.round(composerHeight.get()),
       });
     },
   );
@@ -1069,8 +1180,10 @@ export function useChatMotion(
     [swapping, swapShift, swapOpacity],
   );
   useLayoutEffect(() => {
-    if (touchActive && swapPending.current) swapIn(swapShift.get());
-  }, [touchActive, swapIn, swapShift]);
+    swapOnTouch.current = () => {
+      if (swapPending.current) swapIn(swapShift.get());
+    };
+  }, [swapIn, swapShift]);
   const leaveForLatest = useCallback(() => {
     const ticket = ++navigation.current;
     if (reducedMotion || !shown.current) return ticket;
@@ -1226,7 +1339,8 @@ export function useChatMotion(
   }, [interrupt, leaveLatest, reveal, cancelSend, dragging, momentum, moving, scrollOffset]);
   const openAt = useCallback(
     async (rowId: string, unread = false, place?: number): Promise<boolean> => {
-      if (dragging.get() || momentum.get() || touchActive) return false;
+      // A finger that rests on the list doesn't keep the row from its place. Only a drag does.
+      if (dragging.get() || momentum.get()) return false;
       interrupt();
       setOpeningFollow(false);
       setPinnedToLatest(false);
@@ -1237,6 +1351,7 @@ export function useChatMotion(
       if (unread) setFollowing(false);
       else leaveLatest();
       const epoch = queue.generation();
+      placing.current = epoch;
       let viewOffset = place ?? header + FOCUS_GAP;
       let shown: number | null = null;
       try {
@@ -1277,6 +1392,7 @@ export function useChatMotion(
           await afterLayout();
         }
       } catch {}
+      if (placing.current === epoch) placing.current = null;
       if (queue.generation() !== epoch) return false;
       diag("chat.openAt", {
         row: rowId.slice(0, 8),
@@ -1285,7 +1401,8 @@ export function useChatMotion(
         landed: shown === null ? null : Math.round(shown),
       });
       reveal();
-      resumeTouch();
+      // A finger that is still down keeps the list held until it lifts.
+      if (listReleases(touching.current, false)) resumeTouch();
       const state = unread ? listRef.current?.getState() : undefined;
       if (state) {
         followFrom(state.scroll);
@@ -1295,7 +1412,6 @@ export function useChatMotion(
     [
       dragging,
       momentum,
-      touchActive,
       queue,
       interrupt,
       resumeTouch,
@@ -1426,13 +1542,8 @@ export function useChatMotion(
         if (!Number.isFinite(first)) return;
         // Native content-size callbacks can trail measured rows by a frame. Compute
         // the batch height from those rows, not an earlier footer or estimated size.
-        const m = measurements.current;
-        const room =
-          m.viewport - m.composer - keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
-        const end =
-          measured && arrivedSizes.length >= 3
-            ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
-            : endOffset();
+        const room = arrivalRoom();
+        const end = batchEnd(first, arrivedSizes, measured, room);
         // Reading starts at the first of the candidates whose first line is still in view. One that
         // has already gone past the header was read, or followed while it grew. Rows without a size
         // can't be trusted to fit, so the list stops at the candidate until they are measured.
@@ -1457,24 +1568,47 @@ export function useChatMotion(
           moveTo({ owner: "arrival", push: true });
           return;
         }
-        if (!measured) arrivalRecheck.current = epoch;
         stopReading(target);
+        if (measured) return;
+        const last = state.data.at(-1)?.id;
+        if (typeof last !== "string") return;
+        const recheck = { epoch, first: firstNewId, last, readFrom: pass.readFrom };
+        arrivalRecheck.current = recheck;
+        // A row can measure exactly as tall as its estimate, with no content-size event. Check
+        // through the next few layouts, then rely on size events for any rows that measure later.
+        if (arrivalRecheckFrame.current !== null) cancelAnimationFrame(arrivalRecheckFrame.current);
+        let frames = 0;
+        arrivalRecheckFrame.current = requestAnimationFrame(function look() {
+          arrivalRecheckFrame.current = null;
+          if (arrivalRecheck.current !== recheck) return;
+          recheckArrival();
+          if (arrivalRecheck.current === recheck && ++frames < ARRIVAL_MEASURE_FRAMES)
+            arrivalRecheckFrame.current = requestAnimationFrame(look);
+        });
       }
       arrivalFrame.current = requestAnimationFrame(place);
     },
-    [
-      queue,
-      arrivalRetry,
-      setStopped,
-      header,
-      moveTo,
-      endOffset,
-      readingStop,
-      stopReading,
-      keyboardDismissed,
-      keyboardHeight,
-      keyboardOffset,
-    ],
+    [queue, arrivalRetry, setStopped, header, moveTo, arrivalRoom, batchEnd, readingStop, stopReading, recheckArrival],
+  );
+  // For the chat.prepend diagnostic: what decides whether the list keeps its place when history
+  // lands above the rows, read at that moment and again once the content has grown.
+  const placeFlags = useRef({ openingFollow, pinnedToLatest, catchingUp });
+  placeFlags.current = { openingFollow, pinnedToLatest, catchingUp };
+  const placeDiag = useCallback(
+    () => ({
+      followsEnd: nativeEnd.current,
+      touchActive: touching.current,
+      ...placeFlags.current,
+      following: followLatest.current,
+      kbMoving: keyboardMoving.get(),
+      dragging: dragging.get(),
+      momentum: momentum.get(),
+      moving: moving.get(),
+      frozen: liftFrozen.get(),
+      offset: Math.round(scrollOffset.get()),
+      content: Math.round(measurements.current.content),
+    }),
+    [keyboardMoving, dragging, momentum, moving, liftFrozen, scrollOffset],
   );
 
   return useMemo(
@@ -1514,6 +1648,7 @@ export function useChatMotion(
       endMomentum,
       resetRoom,
       touchEnd,
+      touchCancel,
       onListReady,
 
       onViewportLayout,
@@ -1534,6 +1669,7 @@ export function useChatMotion(
       stayForLatest,
       swapShift,
       latestGeneration,
+      placeDiag,
     }),
     [
       listPlaced,
@@ -1567,6 +1703,7 @@ export function useChatMotion(
       endMomentum,
       resetRoom,
       touchEnd,
+      touchCancel,
       onListReady,
 
       onViewportLayout,
@@ -1587,6 +1724,7 @@ export function useChatMotion(
       stayForLatest,
       swapShift,
       latestGeneration,
+      placeDiag,
     ],
   );
 }

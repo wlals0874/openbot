@@ -75,6 +75,7 @@ import type { PendingApproval } from "@/features/workspace/model/pending-approva
 import { queryKeys } from "@/features/workspace/model/query-keys";
 import { showsOnline } from "@/features/workspace/model/server-status";
 import { RetryLine } from "@/shared/components/states/state-views";
+import { diag } from "@/shared/lib/diag-log";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
@@ -747,6 +748,10 @@ export function ChatView({
   const liquidGlassAvailable = isLiquidGlassAvailable() && !reducedTransparency;
   const serverOnline = showsOnline(server);
   const syncShown = useChatSyncShown(ready && serverOnline && (server?.resuming === true || catchingUp));
+  const showConnectionStatus = Boolean(server && !server.initialConnectionPending && !serverOnline);
+  useEffect(() => {
+    diag("chat.syncLayout", { syncShown, showConnectionStatus });
+  }, [syncShown, showConnectionStatus]);
   const dictation = useComposerDictation({
     enabled: isFocused && serverOnline && canSend && !readOnly && !notice,
     focused: isFocused,

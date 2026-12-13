@@ -1,21 +1,26 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { type ColorValue, Pressable, View } from "react-native";
-import Animated, { cubicBezier, FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, { cubicBezier, FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { BloubAvatarPreview } from "@/features/agents/components/bloub-avatar";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
-import { REDUCED_FADE_IN, SEND_SHARPEN_MS } from "../model/chat-motion-tokens";
+import { ACTIVITY_SWAP_MS, CHAT_EASE_OUT, REDUCED_FADE_IN, SEND_SHARPEN_MS } from "../model/chat-motion-tokens";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 
 const LABEL_LINES = 2;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 // The row rises into view with the list from under the composer, so it only fades in.
 const ACTIVITY_IN = FadeIn.duration(SEND_SHARPEN_MS).reduceMotion(ReduceMotion.Never);
+// When the label changes, the old words fade out where they stand while the new ones fade in over
+// them on the same curve. A leaving view is drawn outside the layout, so the two never stack; a
+// change of height reaches the list as content growth and moves on its follow curve.
+const LABEL_IN = FadeIn.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
+const LABEL_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
 
 export interface ChatActivitySpec {
   key: string;
@@ -85,17 +90,35 @@ export function ChatActivityRow({
             />
           ) : null}
           <View className="min-w-0 flex-1">
-            <ThinkingTextGradient
-              text={spec.label}
-              numberOfLines={LABEL_LINES}
-              foreground={foreground}
-              muted={muted}
-              enabled={spec.shimmer}
-            />
+            <LabelSwap label={spec.label} animated={!reducedMotion}>
+              <ThinkingTextGradient
+                text={spec.label}
+                numberOfLines={LABEL_LINES}
+                foreground={foreground}
+                muted={muted}
+                enabled={spec.shimmer}
+              />
+            </LabelSwap>
           </View>
           {onPress ? <ChevronRight size={16} color={muted} style={MIRROR_IN_RTL} /> : null}
         </Animated.View>
       </Pressable>
+    </Animated.View>
+  );
+}
+
+function LabelSwap({ label, animated, children }: { label: string; animated: boolean; children: ReactNode }) {
+  // The first label comes in with the row; only a later one crossfades.
+  const first = useRef(label);
+  const changed = label !== first.current;
+  if (changed) first.current = "";
+  return (
+    <Animated.View
+      key={label}
+      entering={animated && changed ? LABEL_IN : undefined}
+      exiting={animated ? LABEL_OUT : undefined}
+    >
+      {children}
     </Animated.View>
   );
 }

@@ -18,13 +18,7 @@ import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
-import {
-  CHAT_SPRING,
-  LATEST_HIDE_DISTANCE,
-  LATEST_SHOW_DISTANCE,
-  THINKING_AFTER_PUSH,
-  THINKING_WAIT_MS,
-} from "../model/chat-motion-tokens";
+import { CHAT_SPRING, LATEST_HIDE_DISTANCE, LATEST_SHOW_DISTANCE } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
 
 export const CHAT_ROW_GAP = 10;
@@ -44,14 +38,18 @@ const ANDROID_PLACE_FRAMES = 2;
 const ANDROID_PLACE_TIMEOUT_MS = 250;
 const OPENING_FOLLOW_MS = 600;
 const LANDED_DISTANCE = 2;
-const LEAVE_END_DELAY_MS = 250;
-const AT_END_SLACK = 16;
+// One rule for "at the end", shared by the keyboard lift, follow, the end state and the latest
+// button: a list resting a little above the end, or one a streaming reply has just outgrown, still
+// counts.
+const END_SLACK = 48;
 const LANDING_FALLBACK_MS = 1000;
 const SEND_SETTLE_FALLBACK_MS = 1000;
 const ARRIVAL_MEASURE_FRAMES = 30;
 // Content that grows this soon after a send, such as the thinking row joining, moves on the send
 // curve; later growth, such as a streaming reply, follows on the short one.
 const SEND_GROWTH_MS = 700;
+// How long the growth of a reply that replaces the thinking row stays on the push curve.
+const REPLY_UNFOLD_MS = 450;
 
 type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
 
@@ -148,13 +146,26 @@ export function useChatMotion(
   const [historyVisible, setHistoryVisible] = useState(false);
 
   const [sendSettling, setSendSettling] = useState(false);
-  // The thinking row waits until the push for a send has nearly settled, so it never appears
-  // behind the composer while the list is still moving.
+  const [glideReach, setGlideReach] = useState(0);
+  // A new thinking row waits for the sent message to land, then joins in the same push.
   const [thinkingHeld, setThinkingHeld] = useState(false);
-  const thinkingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<{ baseline: string | null } | null>(null);
+  // Where the list was, and whether it followed the end, when the finger came down.
+  const dragFrom = useRef<{ offset: number; following: boolean } | null>(null);
   const followLatest = useRef(true);
-  const [keyboardLiftBehavior, setKeyboardLiftBehavior] = useState<"whenAtEnd" | "never">("whenAtEnd");
+  // The UI-thread copy of followLatest: while the list follows the end, the latest button stays away.
+  const following = useSharedValue(true);
+  // A list that follows the end always rises with the keyboard. The scroll view's own at-end test
+  // is left out of it: it is made on its own terms, a frame behind a growing reply.
+  const [keyboardLiftBehavior, setKeyboardLiftBehavior] = useState<"always" | "never">("always");
+  const setFollowing = useCallback(
+    (follow: boolean) => {
+      followLatest.current = follow;
+      following.set(follow);
+      setKeyboardLiftBehavior(follow ? "always" : "never");
+    },
+    [following],
+  );
   const [latestGeneration, setLatestGeneration] = useState(0);
   const lastRequiredInputId = useRef(requiredInputId);
   const requiredInputFrame = useRef<number | null>(null);
@@ -171,13 +182,9 @@ export function useChatMotion(
   const current = useRef({ lastUserId });
   current.current = { lastUserId };
 
-  const leaveLatestTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const leaveEndTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reachLatestFrame = useRef<number | null>(null);
   const reachEndFrame = useRef<number | null>(null);
   const updateAtLatest = useCallback((visible: boolean) => {
-    if (leaveLatestTimer.current !== null) clearTimeout(leaveLatestTimer.current);
-    leaveLatestTimer.current = null;
     if (reachLatestFrame.current !== null) cancelAnimationFrame(reachLatestFrame.current);
     reachLatestFrame.current = null;
     if (visible) {
@@ -188,11 +195,12 @@ export function useChatMotion(
       });
       return;
     }
-    leaveLatestTimer.current = setTimeout(() => {
-      leaveLatestTimer.current = null;
+    // Leaving is trusted after a frame too, like arriving; a re-measure can flip it for one frame.
+    reachLatestFrame.current = requestAnimationFrame(() => {
+      reachLatestFrame.current = null;
       atLatestNow.current = false;
       setAtLatest(false);
-    }, LEAVE_END_DELAY_MS);
+    });
   }, []);
   const onListReady = useCallback((withRows: boolean) => {
     perfMarks.stage(withRows ? "list-ready" : "list-empty");
@@ -213,8 +221,6 @@ export function useChatMotion(
   }, [batchOverflow]);
   const updateAtScrollEnd = useCallback(
     (atEnd: boolean) => {
-      if (leaveEndTimer.current !== null) clearTimeout(leaveEndTimer.current);
-      leaveEndTimer.current = null;
       if (reachEndFrame.current !== null) cancelAnimationFrame(reachEndFrame.current);
       reachEndFrame.current = null;
       if (atEnd) {
@@ -226,11 +232,10 @@ export function useChatMotion(
         });
         return;
       }
-      leaveEndTimer.current = setTimeout(() => {
-        leaveEndTimer.current = null;
-
+      reachEndFrame.current = requestAnimationFrame(() => {
+        reachEndFrame.current = null;
         setAtScrollEnd(false);
-      }, LEAVE_END_DELAY_MS);
+      });
     },
     [reachScrollEnd],
   );
@@ -240,14 +245,12 @@ export function useChatMotion(
     // The at-end reaction reports a frame after the reveal, so start from where the list
     // already sits; otherwise the latest button flashes on a chat that opened at its end.
     const state = listRef.current?.getState();
-    if (state && state.distanceFromEnd <= AT_END_SLACK) reachScrollEnd();
+    if (state && state.distanceFromEnd <= END_SLACK) reachScrollEnd();
     revealed.set(true);
     setHistoryVisible(true);
   }, [revealed, reachScrollEnd]);
   useEffect(
     () => () => {
-      if (leaveLatestTimer.current !== null) clearTimeout(leaveLatestTimer.current);
-      if (leaveEndTimer.current !== null) clearTimeout(leaveEndTimer.current);
       if (reachLatestFrame.current !== null) cancelAnimationFrame(reachLatestFrame.current);
       if (reachEndFrame.current !== null) cancelAnimationFrame(reachEndFrame.current);
     },
@@ -345,26 +348,18 @@ export function useChatMotion(
     },
     [viewport],
   );
-  const releaseThinking = useCallback(() => {
-    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
-    thinkingTimer.current = null;
-    setThinkingHeld(false);
-  }, []);
-  useEffect(
-    () => () => {
-      if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
-    },
-    [],
-  );
+  const releaseThinking = useCallback(() => setThinkingHeld(false), []);
   // A single spring owns the offset while content grows. A retarget keeps its position and
   // velocity, so a second send continues the running push instead of starting a new curve.
   const scrollViewRef = useAnimatedRef<ScrollView>();
   const position = useSharedValue(0);
   const moving = useSharedValue(false);
   const interrupted = useSharedValue(false);
-  // Where the running push ends, and where the push for the latest send started.
-  const pushTarget = useSharedValue(0);
-  const sendPushFrom = useSharedValue<number | null>(null);
+  // While the keyboard moves, the scroll view lifts the list on the keyboard's own curve. A push or
+  // follow of ours would pull the list back to an end measured without the keyboard, so it waits
+  // and catches up once the keyboard has settled.
+  const keyboardMoving = useSharedValue(false);
+  const heldByKeyboard = useSharedValue(false);
   const growth = useRef(false);
   const sendUntil = useRef(0);
   const moveTo = useCallback(
@@ -375,14 +370,17 @@ export function useChatMotion(
           if (send) scheduleOnRN(releaseThinking);
           return;
         }
+        if (keyboardMoving.get()) {
+          heldByKeyboard.set(true);
+          if (send) scheduleOnRN(releaseThinking);
+          return;
+        }
         const continuing = moving.get();
         if (!continuing) position.set(scrollOffset.get());
         if (Math.abs(target - position.get()) < 0.5) {
           if (send) scheduleOnRN(releaseThinking);
           return;
         }
-        if (send) sendPushFrom.set(position.get());
-        pushTarget.set(target);
         moving.set(true);
         position.set(
           withChatSpring(target, spring, reducedMotion, (finished) => {
@@ -395,15 +393,15 @@ export function useChatMotion(
     },
     [
       dragging,
+      heldByKeyboard,
       interrupted,
+      keyboardMoving,
       moving,
       position,
-      pushTarget,
       reducedMotion,
       releaseThinking,
       scrollOffset,
       scrollViewRef,
-      sendPushFrom,
     ],
   );
   useAnimatedReaction(
@@ -412,28 +410,14 @@ export function useChatMotion(
       if (y !== null) scrollTo(scrollViewRef, 0, y, false);
     },
   );
-  useAnimatedReaction(
-    () => {
-      const from = sendPushFrom.get();
-      if (from === null) return false;
-      const distance = pushTarget.get() - from;
-      return !moving.get() || distance === 0 || (position.get() - from) / distance >= THINKING_AFTER_PUSH;
-    },
-    (settled) => {
-      if (!settled) return;
-      sendPushFrom.set(null);
-      scheduleOnRN(releaseThinking);
-    },
-  );
   const interrupt = useCallback(() => {
     interrupted.set(true);
     listRef.current?.cancelScroll();
     cancelAnimation(position);
     moving.set(false);
-    sendPushFrom.set(null);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = null;
-  }, [interrupted, moving, position, sendPushFrom]);
+  }, [interrupted, moving, position]);
   const resumeTouch = useCallback(() => interrupted.set(false), [interrupted]);
   const endOffset = useCallback(() => {
     const m = measurements.current;
@@ -445,6 +429,36 @@ export function useChatMotion(
         keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
     );
   }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
+  const catchUpAfterKeyboard = useCallback(() => {
+    if (shown.current && followLatest.current && !pending.current) moveTo(endOffset(), CHAT_SPRING.follow);
+  }, [moveTo, endOffset]);
+  useKeyboardHandler(
+    {
+      onStart: (event) => {
+        "worklet";
+        if (event.duration <= 0) return;
+        keyboardMoving.set(true);
+        if (!moving.get()) return;
+        cancelAnimation(position);
+        moving.set(false);
+        heldByKeyboard.set(true);
+      },
+      onEnd: () => {
+        "worklet";
+        if (!keyboardMoving.get()) return;
+        keyboardMoving.set(false);
+        if (!heldByKeyboard.get()) return;
+        heldByKeyboard.set(false);
+        scheduleOnRN(catchUpAfterKeyboard);
+      },
+    },
+    [keyboardMoving, heldByKeyboard, moving, position, catchUpAfterKeyboard],
+  );
+  // A reply that takes the thinking row's place grows the list by the difference on the push curve,
+  // the one the send moved on, rather than the quicker curve that keeps up with streaming words.
+  const replyUnfolds = useCallback(() => {
+    sendUntil.current = Math.max(sendUntil.current, Date.now() + REPLY_UNFOLD_MS);
+  }, []);
   const onContentSizeChange = useCallback(
     (_width: number, height: number) => {
       const previous = measurements.current.content;
@@ -479,8 +493,9 @@ export function useChatMotion(
     setSendSettling(false);
     reveal();
     landedSend.current = landingSend.current;
-    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
-    thinkingTimer.current = setTimeout(releaseThinking, THINKING_WAIT_MS);
+    // The thinking row joins with the sent message, so one push carries both to the end. One that
+    // comes later in the push retargets it and keeps its speed: the list still makes one move.
+    releaseThinking();
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = requestAnimationFrame(() => {
       arrivalFrame.current = null;
@@ -514,16 +529,18 @@ export function useChatMotion(
           0,
           composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
         ),
-        AT_END_SLACK,
+        END_SLACK,
       ),
     (atEnd, previous) => {
       if (atEnd !== previous) scheduleOnRN(updateAtScrollEnd, atEnd);
     },
   );
   // The latest button shows once the end is well out of reach and hides only when it is close again.
+  // While the list follows the end, a reply that grows faster than the follow, or a glide down to a
+  // send, is still on its way there: the button stays away instead of blinking.
   useAnimatedReaction(
     () =>
-      revealed.get() && !moving.get()
+      revealed.get() && !moving.get() && !(following.get() && !dragging.get() && !batchOverflow.get())
         ? content.get() -
           scrollOffset.get() -
           viewport.get() +
@@ -560,17 +577,23 @@ export function useChatMotion(
   const beginSend = useCallback(() => {
     setOpeningFollow(false);
     setPinnedToLatest(false);
-    followLatest.current = true;
+    // A send from screens up glides the whole way down on the push curve. The rows on the way are
+    // drawn ahead for it, so the glide passes through the conversation instead of empty space.
+    const distance = endOffset() - scrollOffset.get();
+    setGlideReach(distance > measurements.current.viewport ? Math.ceil(distance) : 0);
+    setFollowing(true);
     interrupted.set(false);
-    setKeyboardLiftBehavior("whenAtEnd");
     pending.current = { baseline: current.current.lastUserId };
-    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
-    thinkingTimer.current = null;
     setThinkingHeld(true);
     setSendSettling(true);
     landingSend.current += 1;
     setSendLanding(true);
-  }, [interrupted]);
+  }, [endOffset, interrupted, scrollOffset, setFollowing]);
+  useEffect(() => {
+    if (!glideReach) return;
+    const timer = setTimeout(() => setGlideReach(0), SEND_SETTLE_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  }, [glideReach]);
   const cancelSend = useCallback(() => {
     pending.current = null;
     growth.current = false;
@@ -581,24 +604,30 @@ export function useChatMotion(
   const leaveLatest = useCallback(() => {
     setUserScrolled(true);
     setPinnedToLatest(false);
-    followLatest.current = false;
-    setKeyboardLiftBehavior("never");
-  }, []);
+    setFollowing(false);
+  }, [setFollowing]);
   const followFrom = useCallback(
     (scrollY: number) => {
       const m = measurements.current;
-      followLatest.current = chatContentIsVisible(
+      const near = chatContentIsVisible(
         m.content,
         m.viewport,
         scrollY,
         m.composer + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+        END_SLACK,
       );
-      setKeyboardLiftBehavior(followLatest.current ? "whenAtEnd" : "never");
+      // A touch that didn't move the list up keeps it following, even when a streaming reply grew
+      // past the end while the finger was down.
+      const from = dragFrom.current;
+      const follow = near || (from?.following === true && scrollY >= from.offset - END_SLACK);
+      growth.current = follow;
+      setFollowing(follow);
     },
-    [keyboardHeight, keyboardOffset, keyboardDismissed],
+    [keyboardHeight, keyboardOffset, keyboardDismissed, setFollowing],
   );
   const drags = useRef(0);
   const onScrollBeginDrag = useCallback(() => {
+    dragFrom.current = { offset: scrollOffset.get(), following: followLatest.current };
     interrupt();
     drags.current += 1;
     dragging.set(true);
@@ -606,16 +635,15 @@ export function useChatMotion(
     leaveLatest();
     reveal();
     cancelSend();
-  }, [interrupt, leaveLatest, reveal, cancelSend, dragging]);
+  }, [interrupt, leaveLatest, reveal, cancelSend, dragging, scrollOffset]);
   const openAt = useCallback(
     async (rowId: string, unread = false, place?: number): Promise<void> => {
       interrupt();
       setOpeningFollow(false);
       setPinnedToLatest(false);
-      if (unread) {
-        followLatest.current = false;
-        setKeyboardLiftBehavior("never");
-      } else leaveLatest();
+      dragFrom.current = null;
+      if (unread) setFollowing(false);
+      else leaveLatest();
       const startDrags = drags.current;
       let viewOffset = place ?? header + FOCUS_GAP;
       let shown: number | null = null;
@@ -634,8 +662,10 @@ export function useChatMotion(
           if (!state) break;
           const resolved = state.indexByKey(rowId);
           if (resolved === undefined) continue;
+          // Steer by where the row is laid out once measured, not by an estimate or a moving view.
           const anchor = list.anchorVisibleContent({ key: rowId, hold: false });
           const next = anchor ? -anchor.offset : state.positionAtIndex(resolved) + header - state.scroll;
+          const measured = state.sizeAtIndex(resolved) !== undefined;
           if (place !== undefined) {
             // A remembered place is measured from the viewport top, which the list's index offset
             // doesn't match exactly, so steer by what actually landed.
@@ -643,8 +673,16 @@ export function useChatMotion(
             viewOffset += place - next;
             continue;
           }
-          if (shown !== null && Math.abs(next - shown) <= FOCUS_PLACE_TOLERANCE) break;
-          shown = next;
+          if (measured && shown !== null && Math.abs(next - shown) <= FOCUS_PLACE_TOLERANCE) break;
+          shown = measured ? next : null;
+        }
+        // Unread messages shorter than the room under the New line can't bring it to the top. They
+        // open at the end, with the line in view, and the list keeps following it.
+        const list = listRef.current;
+        const state = unread ? list?.getState() : undefined;
+        if (list && state && drags.current === startDrags && state.scroll >= endOffset() - END_SLACK) {
+          await list.scrollToOffset({ offset: endOffset(), animated: false });
+          await afterLayout();
         }
       } catch {}
       reveal();
@@ -654,18 +692,17 @@ export function useChatMotion(
         followFrom(state.scroll);
       }
     },
-    [interrupt, resumeTouch, leaveLatest, header, reveal, followFrom],
+    [interrupt, resumeTouch, leaveLatest, header, reveal, followFrom, setFollowing, endOffset],
   );
   const returnToLatest = useCallback(
     (pin = false) => {
       interrupted.set(false);
       growth.current = pin;
-      followLatest.current = true;
+      setFollowing(true);
       setPinnedToLatest(pin);
-      setKeyboardLiftBehavior("whenAtEnd");
       setLatestGeneration((generation) => generation + 1);
     },
-    [interrupted],
+    [interrupted, setFollowing],
   );
   const onScrollEndDrag = useCallback(
     (event: { nativeEvent: Pick<NativeScrollEvent, "contentOffset"> }) => {
@@ -678,16 +715,17 @@ export function useChatMotion(
   const scrollToLatest = useCallback(() => {
     resumeTouch();
     growth.current = true;
-    followLatest.current = true;
-    setKeyboardLiftBehavior("whenAtEnd");
+    setFollowing(true);
     void listRef.current?.scrollToEnd({ animated: !reducedMotion });
-  }, [reducedMotion, resumeTouch]);
+  }, [reducedMotion, resumeTouch, setFollowing]);
   const pinToLatest = useCallback(() => {
     setPinnedToLatest(false);
     scrollToLatest();
   }, [scrollToLatest]);
+  // readFromId is the row with the New line when it is in the batch: reading starts there, so that
+  // row is what reaches the top when the batch is taller than the room.
   const followArrival = useCallback(
-    (firstNewId: string) => {
+    (firstNewId: string, readFromId?: string) => {
       if (arrivalFrame.current !== null) return;
       const following = atLatestNow.current || growth.current;
       if (!shown.current || pending.current || !followLatest.current || !following) return;
@@ -712,10 +750,17 @@ export function useChatMotion(
           arrivalFrame.current = requestAnimationFrame(place);
           return;
         }
-        // positionAtIndex excludes list padding and the history header.
-        const anchor = list.anchorVisibleContent({ key: firstNewId, hold: false });
-        const first = anchor ? state.scroll - anchor.offset : state.positionAtIndex(index) + header;
-        if (!Number.isFinite(first)) return;
+        // Where the rows are laid out, from the list itself: a row still rising or filling in draws
+        // away from its place, but its place doesn't move. positionAtIndex excludes list padding and
+        // the history header.
+        const topOf = (key: string, at: number) => {
+          const anchor = list.anchorVisibleContent({ key, hold: false });
+          return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
+        };
+        const first = topOf(firstNewId, index);
+        const readIndex = readFromId === undefined ? undefined : state.indexByKey(readFromId);
+        const readFrom = readFromId !== undefined && readIndex !== undefined ? topOf(readFromId, readIndex) : first;
+        if (!Number.isFinite(first) || !Number.isFinite(readFrom)) return;
         // Native content-size callbacks can trail measured rows by a frame. Compute
         // the batch height from those rows, not an earlier footer or estimated size.
         const m = measurements.current;
@@ -725,13 +770,14 @@ export function useChatMotion(
           measured && arrivedSizes.length >= 3
             ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
             : endOffset();
-        const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, first, header + FOCUS_GAP);
-        const fits = measured && end - target <= AT_END_SLACK;
+        const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, header + FOCUS_GAP);
+        const fits = measured && end - target <= END_SLACK;
         growth.current = fits;
         // A stopped batch can hide the last row even inside the normal show threshold.
         batchOverflow.set(!fits);
         if (!fits) leaveLatest();
-        moveTo(Math.max(state.scroll, target), arrivedSizes.length >= 3 ? CHAT_SPRING.push : CHAT_SPRING.follow);
+        // A reply moves the list on the send's curve, whether it comes alone or in a batch.
+        moveTo(Math.max(state.scroll, target), CHAT_SPRING.push);
       });
     },
     [batchOverflow, header, moveTo, endOffset, leaveLatest, keyboardDismissed, keyboardHeight, keyboardOffset],
@@ -750,13 +796,15 @@ export function useChatMotion(
 
       sendSettling,
       thinkingHeld,
+      replyUnfolds,
+      glideReach,
       composerHeight,
       composerStyle,
       keyboardHeight,
       keyboardProgress,
       keyboardLiftBehavior,
       followsEnd:
-        (requiredInputId !== null && keyboardLiftBehavior === "whenAtEnd") ||
+        (requiredInputId !== null && keyboardLiftBehavior === "always") ||
         (openingFollow && !holdOpening) ||
         pinnedToLatest,
       scrollOffset,
@@ -794,6 +842,8 @@ export function useChatMotion(
       historyVisible,
       sendSettling,
       thinkingHeld,
+      replyUnfolds,
+      glideReach,
       composerHeight,
       composerStyle,
       keyboardHeight,

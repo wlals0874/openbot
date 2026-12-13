@@ -706,10 +706,20 @@ export function ChatView({
     catchingUp || syncPending,
   );
   const composerCardRef = useAnimatedRef<ViewInstance>();
-  const sendGhost = useSendGhost(motion.moving, composerCardRef);
+  const listTopRef = useAnimatedRef<ViewInstance>();
+  const listFrame = useMemo(
+    () => ({
+      topRef: listTopRef,
+      viewportRef: motion.scrollViewRef,
+      scrollOffset: motion.scrollOffset,
+      top: insets.top + 84,
+    }),
+    [listTopRef, motion.scrollViewRef, motion.scrollOffset, insets.top],
+  );
+  const sendGhost = useSendGhost(motion.moving, composerCardRef, listFrame);
   const composerEdge = useMemo(
-    () => ({ cardRef: composerCardRef, moving: motion.moving }),
-    [composerCardRef, motion.moving],
+    () => ({ cardRef: composerCardRef, moving: motion.moving, list: listFrame }),
+    [composerCardRef, motion.moving, listFrame],
   );
   const reducedMotion = useReducedMotion();
   const cancelSendGhosts = sendGhost.cancelAll;

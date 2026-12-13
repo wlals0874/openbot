@@ -67,6 +67,7 @@ import {
   parseStreamingChatMarkdown,
 } from "../model/chat-markdown-parser";
 import { plainMentionParts } from "../model/chat-mentions";
+import { REPLY_TEXT_REVEAL } from "../model/chat-motion-tokens";
 import { isMessageFileLink, isMessageFileReference, messageLinkFilePath, webLink } from "../model/message-file-target";
 import { createReplyReveal, finishedReplyReveal } from "../model/reply-reveal";
 import { tableCsv } from "../model/table-copy";
@@ -1229,7 +1230,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   linkFavicons?: boolean;
   remoteContent?: boolean;
 }) {
-  const textReveal = useMotionPreference("textReveal");
+  const textReveal = useMotionPreference("textReveal") && REPLY_TEXT_REVEAL;
   const fontScale = useFontScale();
   const { t, format } = useText();
   const tokens = useMemo(

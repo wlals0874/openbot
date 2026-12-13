@@ -30,17 +30,31 @@ import {
   CHAT_SPRING,
   REDUCED_FADE_MS,
   REPLY_RISE_FROM,
+  SEND_FILL_MS,
   SEND_SHARPEN_MS,
   SEND_SOFT_OPACITY,
   WAITING_FADE_MS,
 } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
+import { type ListFrame, placeInList } from "./list-frame";
 
 // Rows that join the end of the list start out behind the composer and are pushed into view. The
 // list runs under the glass, so without a cut their colour shows through it as they move. These
 // rows are cut at the composer's top edge, and a reply rises from just below that edge.
-export type ComposerEdge = { cardRef: AnimatedRef<ViewInstance>; moving: SharedValue<boolean> };
+export type ComposerEdge = { cardRef: AnimatedRef<ViewInstance>; moving: SharedValue<boolean>; list: ListFrame };
 export const ComposerEdgeContext = createContext<ComposerEdge | null>(null);
+// The clock of a rising reply, from its first frame on screen. Its bubble fills in on it, as a sent
+// bubble does.
+const EmergeClockContext = createContext<SharedValue<number> | null>(null);
+
+export function useEmergeFill(): SharedValue<number> | null {
+  return useContext(EmergeClockContext);
+}
+
+export function emergeFillOpacity(clock: number): number {
+  "worklet";
+  return Math.min(1, Math.max(0, clock + 1000 / 60) / SEND_FILL_MS);
+}
 
 // Give up on hiding a row that can't be measured after this many frames.
 const MEASURE_FRAMES = 4;
@@ -48,15 +62,25 @@ const MEASURE_FRAMES = 4;
 const CLEAR_FRAMES = 20;
 const SHARPEN = Easing.out(Easing.cubic);
 const GONE = { opacity: 0 };
+// A one-line bubble: its text line and padding. A taller reply squashes by no more than this does.
+const ONE_LINE = 22 + 24;
 
+// A reply enters the way a sent message does, mirrored: it rises from the composer's top edge on the
+// push curve, fills in, and sharpens from soft on the same clock. Rows of a batch wait their turn.
+// A reply that takes the thinking row's place blooms there instead: it fills in and sharpens where
+// the row stood, without the climb.
 export function ComposerEmerge({
   rise = false,
+  bloom = false,
+  delay = 0,
   leaving = false,
   gone = false,
   exiting,
   children,
 }: PropsWithChildren<{
   rise?: boolean;
+  bloom?: boolean;
+  delay?: number;
   leaving?: boolean;
   gone?: boolean;
   exiting?: ComponentProps<typeof Animated.View>["exiting"];
@@ -68,7 +92,8 @@ export function ComposerEmerge({
   const tries = useSharedValue(0);
   const shift = useSharedValue(0);
   const lift = useSharedValue(0);
-  const elapsed = useSharedValue(rise ? 0 : SEND_SHARPEN_MS);
+  const elapsed = useSharedValue(rise ? -delay : SEND_SHARPEN_MS);
+  const squashFrom = useSharedValue<number>(CHAT_SCALE.sendSoftFrom);
   const clear = useSharedValue(0);
   const shown = useSharedValue(1);
   // A leaving row fades where it stands. Once it is gone it keeps its room unseen: a row pushed down
@@ -80,6 +105,7 @@ export function ComposerEmerge({
   }, [gone, leaving, shown]);
   const cardRef = edge?.cardRef;
   const moving = edge?.moving;
+  const list = edge?.list;
   // The watch is switched on and off from the JS side: a frame callback can't be toggled on the UI runtime.
   const watchRef = useRef<FrameCallback | null>(null);
   const setWatching = useCallback((on: boolean) => watchRef.current?.setActive(on), []);
@@ -93,17 +119,24 @@ export function ComposerEmerge({
       if (tries.get() >= MEASURE_FRAMES) placed.set(true);
       return;
     }
+    // The row's own measure trails a running push; it is placed through the list instead.
+    const place = list ? placeInList(list, anchor) : null;
+    const top = place ? place.pageY : anchor.pageY;
+    const rising = rise && !reducedMotion;
     if (!placed.get()) {
       placed.set(true);
-      if (rise && !reducedMotion) {
-        lift.set(Math.max(0, card.pageY + REPLY_RISE_FROM - anchor.pageY));
-        lift.set(withChatSpring(0, CHAT_SPRING.rise));
+      if (rising) {
+        squashFrom.set(1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, ONE_LINE / anchor.height));
+        lift.set(bloom ? 0 : Math.max(0, card.pageY + REPLY_RISE_FROM - top));
+        if (elapsed.get() >= 0) lift.set(withChatSpring(0, CHAT_SPRING.push));
       }
     } else {
-      elapsed.set(elapsed.get() + Math.min(timeSincePreviousFrame ?? 16, 17));
+      const before = elapsed.get();
+      elapsed.set(before + Math.min(timeSincePreviousFrame ?? 16, 17));
+      if (rising && before < 0 && elapsed.get() >= 0) lift.set(withChatSpring(0, CHAT_SPRING.push));
     }
     // Move the clip so its bottom sits on the composer's top edge, and never above the row's top.
-    const next = Math.min(lift.get(), card.pageY - anchor.pageY - anchor.height);
+    const next = Math.min(lift.get(), card.pageY - top - anchor.height);
     shift.set(Math.max(next, -anchor.height - 1));
     const settled = next >= 0 && lift.get() === 0 && elapsed.get() >= REDUCED_FADE_MS && !moving?.get();
     clear.set(settled ? clear.get() + 1 : 0);
@@ -133,19 +166,21 @@ export function ComposerEmerge({
         transform: [{ translateY: -shift.get() }],
       };
     }
-    const soft = SHARPEN(Math.min(1, elapsed.get() / SEND_SHARPEN_MS));
+    const since = elapsed.get();
+    const soft = SHARPEN(Math.min(1, Math.max(0, since) / SEND_SHARPEN_MS));
+    const from = squashFrom.get();
     return {
-      opacity: SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
-      transform: [
-        { translateY: lift.get() - shift.get() },
-        { scaleY: CHAT_SCALE.sendSoftFrom + (1 - CHAT_SCALE.sendSoftFrom) * soft },
-      ],
+      opacity: since < 0 ? 0 : SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
+      transform: [{ translateY: lift.get() - shift.get() }, { scaleY: from + (1 - from) * soft }],
     };
   });
+  const content = (
+    <Animated.View style={[{ transformOrigin: rise ? "50% 50%" : "0% 0%" }, contentStyle]}>{children}</Animated.View>
+  );
   return (
     <Animated.View ref={anchorRef} collapsable={false} exiting={exiting} style={gone ? GONE : undefined}>
       <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
-        <Animated.View style={[{ transformOrigin: "0% 0%" }, contentStyle]}>{children}</Animated.View>
+        {rise && !reducedMotion ? <EmergeClockContext value={elapsed}>{content}</EmergeClockContext> : content}
       </Animated.View>
     </Animated.View>
   );

@@ -33,20 +33,22 @@ function criticalSpring(omega: number) {
 }
 
 export const CHAT_SPRING = {
-  // The list push for a send, the sent bubble's flight and the composer shrinking after it.
+  // The list push for a send or a reply, the sent bubble's flight, a reply's rise from the composer
+  // edge and the composer shrinking after a send.
   push: criticalSpring(17.5),
   // The list following a streaming reply as it grows a line: the same curve over about 180ms.
   follow: criticalSpring(44),
-  // A reply rising out from under the composer edge: most of the way in 100ms, then a tail.
-  rise: criticalSpring(26),
 } as const;
 
-// The share of a send push after which the thinking row may join, and the longest it waits.
-export const THINKING_AFTER_PUSH = 0.95;
-export const THINKING_WAIT_MS = 550;
 // Phases of the sent bubble: its colour fills in, and it sharpens from soft.
 export const SEND_FILL_MS = 50;
 export const SEND_SHARPEN_MS = 120;
+// A running step's line hands over to the next step's words this fast.
+export const ACTIVITY_SWAP_MS = 150;
+// Replies show their words as they arrive, with no fade, glow or typing of their own: a reply
+// enters only as its bubble, the same way a sent one does. The word reveal and the replay of a
+// reply that arrived while away are kept behind this switch rather than removed.
+export const REPLY_TEXT_REVEAL = false;
 // A reply starts this far below the composer's top edge.
 export const REPLY_RISE_FROM = 24;
 // Until it sharpens, a new bubble is drawn this faint and this short. Native blur needs the SwiftUI

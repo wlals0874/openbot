@@ -1166,7 +1166,7 @@ export const ChatComposer = memo(function ChatComposer({
                       }
                       returnKeyType="default"
                       submitBehavior="newline"
-                      {...selectionColorProps(foreground)}
+                      {...selectionColorProps(sendGhost?.caretHidden ? "transparent" : foreground)}
                       style={{
                         flex: 1,
                         minWidth: 0,

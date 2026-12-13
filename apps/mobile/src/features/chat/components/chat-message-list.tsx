@@ -53,7 +53,6 @@ import Animated, {
   Keyframe,
   ReduceMotion,
   type SharedValue,
-  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -117,6 +116,7 @@ import {
   CHAT_SCALE,
   REDUCED_FADE_IN,
   REDUCED_FADE_MS,
+  REPLY_TEXT_REVEAL,
   WAITING_HANDOFF_MS,
   WAITING_OUT,
   WAITING_OUT_MS,
@@ -184,7 +184,13 @@ import {
 } from "./chat-swipe-gesture";
 import { ChatTagActionsContext, useTaggedTabOpener } from "./chat-tag-actions";
 import { ChatVideoGeneration } from "./chat-video-generation";
-import { type ComposerEdge, ComposerEdgeContext, ComposerEmerge } from "./composer-emerge";
+import {
+  type ComposerEdge,
+  ComposerEdgeContext,
+  ComposerEmerge,
+  emergeFillOpacity,
+  useEmergeFill,
+} from "./composer-emerge";
 import { SendGhostContext, type SendGhostRegistration } from "./send-ghost";
 import { HistoryShownContext } from "./use-history-shown";
 import { KeptOpenContext } from "./use-kept-open";
@@ -235,7 +241,8 @@ const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, 
 // A sent bubble settles in place while the list makes room for it, instead of flying up from the
 // composer.
 // A sent message arrives as the composer's ghost (send-ghost.tsx) and takes its row on landing. A
-// user row without a ghost, such as one with files, only fades in.
+// user row without a ghost, such as one with photos or files, a reply or a selection, comes up from
+// the composer's edge the same way (ComposerEmerge). With reduced motion it only fades in.
 const userEntrance = (delay: number) => FadeIn.delay(delay).duration(REDUCED_FADE_MS).reduceMotion(ReduceMotion.Never);
 // The reply bubble grows out of the waiting row: its surface fades in from slightly small at the
 // corner nearest the avatar.
@@ -267,13 +274,18 @@ function ChatBubble({
   useLayoutEffect(() => {
     shown.set(collapsed ? 0 : withTiming(1, REPLY_APPEAR));
   }, [collapsed, shown]);
-  const background = useAnimatedStyle(() => ({
-    opacity: shown.get(),
-    transform: [{ scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get() }],
-  }));
+  // A reply rising from the composer fills in on its clock, as a sent bubble does; it doesn't grow.
+  const emergeFill = useEmergeFill();
+  const background = useAnimatedStyle(() => {
+    if (emergeFill) return { opacity: emergeFillOpacity(emergeFill.get()), transform: [{ scale: 1 }] };
+    return {
+      opacity: shown.get(),
+      transform: [{ scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get() }],
+    };
+  });
   const ghost = useContext(SendGhostContext);
-  const targetRef = useAnimatedRef<ViewInstance>();
-  const snapshot = useLatest({ className, style, children });
+  const targetRef = flightId ? ghost?.targetFor(flightId) : undefined;
+  const snapshot = useLatest(children);
   const revealed = ghost?.revealed;
   // Hidden until the ghost of this send lands on it, then shown in that same frame.
   const hidesForGhost = useAnimatedStyle(() => ({
@@ -282,12 +294,11 @@ function ChatBubble({
   const register = ghost?.register;
   useLayoutEffect(() => {
     if (!flightId || !register) return;
-    const { className, style, children } = snapshot.current;
-    register({ id: flightId, targetRef, className, style: [style, BUBBLE_CORNER], children });
-  }, [flightId, register, snapshot, targetRef]);
+    register({ id: flightId, children: snapshot.current });
+  }, [flightId, register, snapshot]);
   return (
     <Animated.View
-      ref={flightId ? targetRef : undefined}
+      ref={targetRef}
       collapsable={flightId ? false : undefined}
       className={className}
       style={[style, BUBBLE_CORNER, flightId ? hidesForGhost : undefined, collapsed ? FOLDED : undefined]}
@@ -655,13 +666,21 @@ const MessageRow = memo(function MessageRow({
   const waiting = handingOff || awaitingFirstWord(message, playing, revealed, shared.replySession.progress);
   const { entrance, delay } = useArrivalEntrance(message.id, arriving);
   const flightId = useContext(SendGhostContext)?.ids.includes(message.id) ? message.id : undefined;
-  // A live reply rises from under the composer: as it arrives streaming, or once a reply that
-  // waited for its first word has one.
-  const emerges = useRef(false);
-  if (message.kind === "message" && message.author === "agent" && (waiting || (entrance && message.streaming)))
-    emerges.current = true;
-  const rises = emerges.current && !waiting;
   const reducedMotion = useReducedMotion();
+  // A live reply rises from under the composer like a sent message: one that waited for its first
+  // word, one that streams in, one that arrives whole and each row of a batch. A sent message with no
+  // ghost of its text, such as one with photos or files, comes up from the composer on the same curve.
+  const emerges = useRef(false);
+  // One that waited took the thinking row's place, and blooms there.
+  const tookOver = useRef(false);
+  if (message.kind === "message" && message.author === "agent" && (waiting || entrance)) emerges.current = true;
+  // Decided on the first frame: the ghost leaves the context once it lands, and the row must not
+  // start an entrance then.
+  const [ghostless] = useState(() => !flightId);
+  if (message.kind === "message" && message.author === "user" && entrance && ghostless && !reducedMotion)
+    emerges.current = true;
+  if (message.kind === "message" && message.author === "agent" && waiting) tookOver.current = true;
+  const rises = emerges.current && !waiting;
   const bubble = message.kind === "message" && !outbox && !message.streaming && !waiting ? message : null;
   const selectable = Boolean(bubble?.body.trim()) && shared.canSelectText;
   const messageActions = useMessageActions(
@@ -946,7 +965,13 @@ const MessageRow = memo(function MessageRow({
     ) : message.kind === "compaction" ? (
       <CompactionRow key={message.id} message={message} />
     ) : message.kind === "activity-group" ? (
-      <ChatActivityGroup key={message.id} group={message} agents={agents} agentsById={agentsById} />
+      <ChatActivityGroup
+        key={message.id}
+        group={message}
+        agents={agents}
+        agentsById={agentsById}
+        fade={entrance && arriving}
+      />
     ) : message.kind === "exchange-group" ? (
       <ChatExchangeGroup key={message.id} group={message} agents={agents} agentsById={agentsById} />
     ) : message.kind === "exchange" || message.kind === "channel-routing" ? (
@@ -1101,7 +1126,13 @@ const MessageRow = memo(function MessageRow({
       </Animated.View>
     );
   if (message.kind !== "message") return rendered;
-  const shown = rises ? <ComposerEmerge rise>{rendered}</ComposerEmerge> : rendered;
+  const shown = rises ? (
+    <ComposerEmerge rise bloom={tookOver.current} delay={entrance ? delay : 0}>
+      {rendered}
+    </ComposerEmerge>
+  ) : (
+    rendered
+  );
   const withReactions =
     messageActions.open && messageActions.shown.length > 0 ? (
       <View className="mb-5">
@@ -1363,6 +1394,8 @@ const ChatRowBody = memo(function ChatRowBody({
   shared,
 }: ChatRowBodyProps) {
   const timeReveal = useContext(ChatTimeRevealContext);
+  // The turn's summary line fades in when it joins a live row, never when the row opens with it.
+  const [turnWasThere] = useState(() => Boolean(turn) && !arriving);
   const turnId = turn?.turnId;
   const openTurn = useMemo(() => (onOpenTurn && turnId ? () => onOpenTurn(turnId) : undefined), [onOpenTurn, turnId]);
   const messageRow =
@@ -1396,7 +1429,9 @@ const ChatRowBody = memo(function ChatRowBody({
         </Typography.Paragraph>
       ) : null}
       {unreadLine ? <UnreadLineRow rowId={message.id} color={unreadLine.color} animated={unreadLine.animated} /> : null}
-      {turn ? <ChatTurnStepsRow summary={turn} muted={shared.themeMuted} onPress={openTurn} /> : null}
+      {turn ? (
+        <ChatTurnStepsRow summary={turn} muted={shared.themeMuted} onPress={openTurn} fade={!turnWasThere} />
+      ) : null}
       {message.kind === "message" && timeReveal ? (
         <MessageWithTime createdAt={message.createdAt} reveal={timeReveal.offset}>
           {messageRow}
@@ -1849,7 +1884,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const themeForeground = String(themeForegroundColor);
   const themeMuted = String(themeMutedColor);
   const reducedMotion = useReducedMotion();
-  const textReveal = useMotionPreference("textReveal");
+  const textReveal = useMotionPreference("textReveal") && REPLY_TEXT_REVEAL;
   const replySession = useMemo(
     () => ({
       key: conversationKey,
@@ -1913,6 +1948,17 @@ export const ChatMessageList = memo(function ChatMessageList({
     const b = Math.round(gray + (blue - gray) * saturation);
     return { backgroundColor: `rgb(${r}, ${g}, ${b})` };
   });
+  // A send's ghost takes the bubble colour from its first frame, before its row is drawn.
+  const ghostFill = useMemo(() => {
+    const style = coloredMessages
+      ? userBubbleStyle
+      : plainBubbleFill
+        ? { backgroundColor: plainBubbleFill }
+        : undefined;
+    return { className: style ? "" : "bg-control/60", style };
+  }, [coloredMessages, userBubbleStyle, plainBubbleFill]);
+  const setGhostFill = sendGhost?.setFill;
+  useLayoutEffect(() => setGhostFill?.(ghostFill), [setGhostFill, ghostFill]);
 
   const rowShown = useChatRowShown(turnSummaries);
   const listView = useMemo(
@@ -2176,6 +2222,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     setHandoff({ awaiting: awaitingKey, ids: answered.length ? new Set([...handoff.ids, ...answered]) : handoff.ids });
   }
   const handoffIds = handoff.ids;
+  const replyUnfolds = motion.replyUnfolds;
+  useLayoutEffect(() => {
+    if (handoffIds.size) replyUnfolds();
+  }, [handoffIds, replyUnfolds]);
   // Once a reply unfolds, its fading waiting row keeps its room until the list has measured the reply.
   // Giving the room back first would drop the rows by its height for a frame before the reply lifts
   // them again.
@@ -2508,7 +2558,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     [insets.left, insets.right, header],
   );
   const dataKey = `${conversationKey}:${motion.latestGeneration}`;
-  const drawDistance = Math.round(screen.height * (historyVisible ? DRAW_SCREENS : OPENING_DRAW_SCREENS));
+  const drawDistance = Math.max(
+    Math.round(screen.height * (historyVisible ? DRAW_SCREENS : OPENING_DRAW_SCREENS)),
+    motion.glideReach,
+  );
   const {
     listRef,
     startsAtEnd: listStartsAtEnd,
@@ -2577,8 +2630,12 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
     const previousIndex = rows.findLastIndex((row) => row.id === previousId);
     const firstNew = previousIndex >= 0 ? rows[previousIndex + 1] : undefined;
-    if (firstNew) followArrival(firstNew.id);
-  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival]);
+    const readFrom =
+      unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex
+        ? unreadLineRowId
+        : undefined;
+    if (firstNew) followArrival(firstNew.id, readFrom);
+  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, unreadLineRowId]);
   const list = useMemo(
     () => (
       <KeyboardAwareLegendList
@@ -2654,6 +2711,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
   const listHeader = (
     <>
+      {/* Rows are placed on screen against this marker; see list-frame. */}
+      {composerEdge ? <Animated.View ref={composerEdge.list.topRef} collapsable={false} /> : null}
       {hasOlder ? (
         <View className="h-13 items-center justify-center">
           {olderLoading ? (

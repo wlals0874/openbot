@@ -1,6 +1,6 @@
 import CircleX from "lucide-react-native/icons/circle-x";
 import Layers from "lucide-react-native/icons/layers";
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
 import { View } from "react-native";
 import {
   type ActivityGroup,
@@ -9,7 +9,13 @@ import {
   activityRuns,
 } from "@/features/chat/model/chat-messages";
 import { useText } from "@/shared/lib/text";
-import { ACTIVITY_ICON_SIZE, ChatActivityLine, ExpandChevron, useActivityColors } from "./chat-activity-line";
+import {
+  ACTIVITY_ICON_SIZE,
+  ActivityLineIn,
+  ChatActivityLine,
+  ExpandChevron,
+  useActivityColors,
+} from "./chat-activity-line";
 import {
   AgentStack,
   ChatExchangeGroup,
@@ -20,7 +26,12 @@ import {
 import { RoutineGroupsContext, RoutineMarkerRow, RoutineRunGroupRow } from "./chat-routine-marker";
 import { useKeptOpen } from "./use-kept-open";
 
-export function ChatActivityGroup({ group, agents, agentsById }: MarkerContext & { group: ActivityGroup }) {
+export function ChatActivityGroup({
+  group,
+  agents,
+  agentsById,
+  fade = false,
+}: MarkerContext & { group: ActivityGroup; fade?: boolean }) {
   const { t, format } = useText();
   const colors = useActivityColors();
   const { collapse } = useContext(RoutineGroupsContext);
@@ -39,36 +50,46 @@ export function ChatActivityGroup({ group, agents, agentsById }: MarkerContext &
     ].filter((part) => part !== null),
   );
   const failedRun = runs.find((run) => run.event === "failed");
+  // Items that join the group after it first showed fade in; the ones it opened with, or that came
+  // while it was folded, show as they are.
+  const known = useRef<ReadonlySet<string>>(new Set(group.items.map((item) => item.id)));
+  useEffect(() => {
+    known.current = new Set(group.items.map((item) => item.id));
+  }, [group.items]);
   return (
     <View>
-      <ChatActivityLine
-        icon={
-          failedRun ? (
-            <CircleX size={ACTIVITY_ICON_SIZE} color={colors.danger} />
-          ) : (
-            <Layers size={ACTIVITY_ICON_SIZE} color={colors.muted} />
-          )
-        }
-        label={agentCount > 0 ? t("mobile.chat.activityGroup.group", { items }) : items}
-        name={agentCount > 0 ? agentsLabel : undefined}
-        nameIcon={<AgentStack agents={participants} />}
-        accessibilityLabel={[
-          t(open ? "mobile.chat.activityGroup.hide" : "mobile.chat.activityGroup.show", {
-            items,
-            agents: agentsLabel,
-          }),
-          failedRun ? t(failedRun.label) : null,
-        ]
-          .filter(Boolean)
-          .join(", ")}
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
-        trailing={<ExpandChevron open={open} />}
-      />
+      <ActivityLineIn fade={fade}>
+        <ChatActivityLine
+          icon={
+            failedRun ? (
+              <CircleX size={ACTIVITY_ICON_SIZE} color={colors.danger} />
+            ) : (
+              <Layers size={ACTIVITY_ICON_SIZE} color={colors.muted} />
+            )
+          }
+          label={agentCount > 0 ? t("mobile.chat.activityGroup.group", { items }) : items}
+          name={agentCount > 0 ? agentsLabel : undefined}
+          nameIcon={<AgentStack agents={participants} />}
+          accessibilityLabel={[
+            t(open ? "mobile.chat.activityGroup.hide" : "mobile.chat.activityGroup.show", {
+              items,
+              agents: agentsLabel,
+            }),
+            failedRun ? t(failedRun.label) : null,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen((value) => !value)}
+          trailing={<ExpandChevron open={open} />}
+        />
+      </ActivityLineIn>
       {open ? (
         <View className="ps-5">
           {group.items.map((item) => (
-            <ActivityItemRow key={item.id} item={item} agents={agents} agentsById={agentsById} />
+            <ActivityLineIn key={item.id} fade={!known.current.has(item.id)}>
+              <ActivityItemRow item={item} agents={agents} agentsById={agentsById} />
+            </ActivityLineIn>
           ))}
         </View>
       ) : null}

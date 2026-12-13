@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,13 +17,13 @@ import Animated, {
   type SharedValue,
   useAnimatedRef,
   useAnimatedStyle,
-  useDerivedValue,
   useFrameCallback,
   useSharedValue,
 } from "react-native-reanimated";
 import { runOnUISync, scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { CHAT_SCALE, CHAT_SPRING, SEND_FILL_MS, SEND_SHARPEN_MS, SEND_SOFT_OPACITY } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
+import { type ListFrame, placeInList } from "./list-frame";
 
 // A sent message leaves the composer as a ghost of its own text: the text block takes the bubble
 // colour where it stands, spanning from the text to the composer's far edge, then rises into its
@@ -32,10 +33,13 @@ const LANDING_TOLERANCE = 0.5;
 const LANDED_PROGRESS = 0.999;
 // A ghost waits this many frames for the list push, so both start on the same frame.
 const PUSH_WAIT_FRAMES = 4;
+// A move of the row inside the list this late in the flight is taken as it comes.
+const ABSORB_REST = 0.02;
 const BUBBLE_PADDING_X = 16;
 const BUBBLE_PADDING_Y = 12;
 const MAX_REVEALED = 24;
 const SHARPEN = Easing.out(Easing.cubic);
+const HIDDEN = { opacity: 0 };
 
 type GhostFrame = { x: number; y: number; width: number; height: number };
 type WindowFrame = { pageX: number; pageY: number; width: number; height: number };
@@ -52,29 +56,52 @@ export type GhostText = {
 
 type GhostOrigin = { frame: GhostFrame; fieldWidth: number; scroll: number };
 
-type GhostBubble = {
+export type GhostFill = { className: string; style: ComponentProps<typeof Animated.View>["style"] };
+
+type GhostBubble = { id: string; children: ReactNode };
+
+type Flight = {
   id: string;
+  text: GhostText;
+  origin: GhostOrigin;
+  fill: GhostFill;
   targetRef: AnimatedRef<ViewInstance>;
-  className: string;
-  style: ComponentProps<typeof Animated.View>["style"];
-  children: ReactNode;
+  bubble: GhostBubble | null;
 };
 
-type Flight = { id: string; text: GhostText; origin: GhostOrigin; bubble: GhostBubble | null };
+const NO_FILL: GhostFill = { className: "bg-control/60", style: undefined };
 
 function frameInRoot(frame: WindowFrame, root: WindowFrame): GhostFrame {
   "worklet";
   return { x: frame.pageX - root.pageX, y: frame.pageY - root.pageY, width: frame.width, height: frame.height };
 }
 
-export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<ViewInstance>) {
+export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<ViewInstance>, list: ListFrame) {
   const rootRef = useAnimatedRef<ViewInstance>();
   const fieldRef = useAnimatedRef<ViewInstance>();
   const inputScroll = useSharedValue(0);
   const revealed = useSharedValue<string[]>([]);
   const captured = useRef<{ text: GhostText; origin: GhostOrigin } | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const fill = useRef<GhostFill>(NO_FILL);
   const [flights, setFlights] = useState<Flight[]>([]);
+  // The row a ghost flies to takes its ref from here, so the ghost can measure it from the frame the row
+  // is drawn, without waiting for the row to report back. A send beyond these slots shows its row without a ghost.
+  const slot0 = useAnimatedRef<ViewInstance>();
+  const slot1 = useAnimatedRef<ViewInstance>();
+  const slot2 = useAnimatedRef<ViewInstance>();
+  const slot3 = useAnimatedRef<ViewInstance>();
+  const slots = useMemo(() => [slot0, slot1, slot2, slot3], [slot0, slot1, slot2, slot3]);
+  const slotOf = useRef(new Map<string, number>());
+  // The composer's caret stays hidden while a ghost is still over the composer: the field shrinks
+  // under it, and a caret riding down the shrinking lines would show through the ghost.
+  const overComposer = useRef(new Set<string>());
+  const [caretHidden, setCaretHidden] = useState(false);
+
+  const leaveComposer = useCallback((id: string) => {
+    if (!overComposer.current.delete(id)) return;
+    if (!overComposer.current.size) setCaretHidden(false);
+  }, []);
 
   const reveal = useCallback(
     (id: string) => {
@@ -92,12 +119,14 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       const timer = timers.current.get(id);
       if (timer !== undefined) clearTimeout(timer);
       timers.current.delete(id);
+      slotOf.current.delete(id);
+      leaveComposer(id);
       reveal(id);
       setFlights((current) =>
         current.some((flight) => flight.id === id) ? current.filter((f) => f.id !== id) : current,
       );
     },
-    [reveal],
+    [leaveComposer, reveal],
   );
 
   // Called by the composer before it clears: where the text stands now, line by line. Measured
@@ -134,25 +163,46 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     (id: string) => {
       const sent = captured.current;
       captured.current = null;
-      if (!sent) {
+      const taken = new Set(slotOf.current.values());
+      const slot = slots.findIndex((_ref, index) => !taken.has(index));
+      const targetRef = slots[slot];
+      if (!sent || !targetRef) {
         reveal(id);
         return;
       }
-      setFlights((current) => [...current.filter((flight) => flight.id !== id), { id, ...sent, bubble: null }]);
+      slotOf.current.set(id, slot);
+      overComposer.current.add(id);
+      setCaretHidden(true);
+      const flight: Flight = { id, ...sent, fill: fill.current, targetRef, bubble: null };
+      setFlights((current) => [...current.filter((f) => f.id !== id), flight]);
       timers.current.set(
         id,
         setTimeout(() => finish(id), GHOST_TIMEOUT_MS),
       );
     },
-    [finish, reveal],
+    [finish, reveal, slots],
   );
 
+  // The row hands over what it shows, so the ghost can take on the bubble's own lines.
   const register = useCallback((bubble: GhostBubble) => {
     setFlights((current) =>
       current.some((flight) => flight.id === bubble.id && flight.bubble !== bubble)
         ? current.map((flight) => (flight.id === bubble.id ? { ...flight, bubble } : flight))
         : current,
     );
+  }, []);
+
+  const targetFor = useCallback(
+    (id: string) => {
+      const slot = slotOf.current.get(id);
+      return slot === undefined ? undefined : slots[slot];
+    },
+    [slots],
+  );
+
+  // The list keeps the colour of a sent bubble here, so a ghost has it from its first frame.
+  const setFill = useCallback((next: GhostFill) => {
+    fill.current = next;
   }, []);
 
   const cancelAll = useCallback(() => {
@@ -168,17 +218,24 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   }, []);
 
   const ids = useMemo(() => flights.map((flight) => flight.id), [flights]);
-  const context = useMemo(() => ({ ids, revealed, register }), [ids, revealed, register]);
+  const context = useMemo(
+    () => ({ ids, revealed, register, targetFor, setFill }),
+    [ids, revealed, register, targetFor, setFill],
+  );
   return {
     rootRef,
     fieldRef,
+    cardRef,
+    list,
     inputScroll,
     revealed,
     moving,
     flights,
+    caretHidden,
     capture,
     start,
     finish,
+    leaveComposer,
     cancelAll,
     context,
   };
@@ -186,7 +243,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
 
 type SendGhost = ReturnType<typeof useSendGhost>;
 export type SendGhostRegistration = SendGhost["context"];
-export type SendGhostCapture = Pick<SendGhost, "fieldRef" | "inputScroll" | "capture">;
+export type SendGhostCapture = Pick<SendGhost, "fieldRef" | "inputScroll" | "capture" | "caretHidden">;
 export const SendGhostContext = createContext<SendGhostRegistration | null>(null);
 
 export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
@@ -206,42 +263,86 @@ export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
 }
 
 function FlyingGhost({
-  ghost: { rootRef, revealed, moving, finish },
-  flight: { id, text, origin, bubble },
+  ghost: { rootRef, cardRef, list, revealed, moving, finish, leaveComposer },
+  flight: { id, text, origin, fill, targetRef, bubble },
 }: {
   ghost: SendGhost;
   flight: Flight;
 }) {
-  const targetRef = bubble?.targetRef;
   const elapsed = useSharedValue(-1);
+  const startedAt = useSharedValue(-1);
   const progress = useSharedValue(0);
   const waited = useSharedValue(0);
-  // The row where the push started and where it is now. The ghost keeps its offset from the row
-  // and lets it decay with the push, so it rides the list and ends on the row exactly.
-  const anchor = useSharedValue<GhostFrame | null>(null);
+  // How far the ghost starts from its row. The gap closes on the push curve while the ghost rides
+  // the row, so it moves with the list and ends on the row exactly.
+  const gap = useSharedValue<GhostFrame | null>(null);
+  // The row where the list keeps it, and where it is on screen.
+  const placed = useSharedValue<GhostFrame | null>(null);
   const row = useSharedValue<GhostFrame | null>(null);
   const landed = useSharedValue(false);
+  const left = useSharedValue(false);
+  const hasBubble = useSharedValue(false);
+  const sinceBubble = useSharedValue(0);
+  useLayoutEffect(() => {
+    if (bubble) hasBubble.set(true);
+  }, [bubble, hasBubble]);
   useFrameCallback(({ timeSincePreviousFrame }) => {
     "worklet";
     if (landed.get()) return;
-    elapsed.set(elapsed.get() < 0 ? 0 : elapsed.get() + Math.min(timeSincePreviousFrame ?? 16, 17));
-    if (!targetRef) return;
+    const step = Math.min(timeSincePreviousFrame ?? 16, 17);
+    elapsed.set(elapsed.get() < 0 ? 0 : elapsed.get() + step);
+    if (hasBubble.get()) sinceBubble.set(sinceBubble.get() + step);
     const root = measure(rootRef);
     const target = measure(targetRef);
     if (!root || !target || target.width <= 0 || target.height <= 0) return;
-    const now = frameInRoot(target, root);
+    const place = placeInList(list, target);
+    if (!place) return;
+    const now = {
+      x: target.pageX - root.pageX,
+      y: place.pageY - root.pageY,
+      width: target.width,
+      height: target.height,
+    };
+    const inList = { x: now.x, y: place.contentY, width: now.width, height: now.height };
+    const was = placed.get();
+    placed.set(inList);
     row.set(now);
-    const from = anchor.get();
-    if (!from) {
+    const closing = gap.get();
+    if (!closing) {
       waited.set(waited.get() + 1);
       if (!moving.get() && waited.get() < PUSH_WAIT_FRAMES) return;
-      anchor.set(now);
+      gap.set({
+        x: origin.frame.x - now.x,
+        y: origin.frame.y - now.y,
+        width: origin.frame.width - now.width,
+        height: origin.frame.height - now.height,
+      });
+      startedAt.set(elapsed.get());
       progress.set(withChatSpring(1, CHAT_SPRING.push));
       return;
     }
     const p = progress.get();
+    const rest = 1 - p;
+    // The list can move the row inside it, such as when it re-measures the row. The ghost does not jump
+    // with it: the move joins the distance still to go.
+    if (was && rest > ABSORB_REST) {
+      gap.set({
+        x: closing.x - (inList.x - was.x) / rest,
+        y: closing.y - (inList.y - was.y) / rest,
+        width: closing.width - (inList.width - was.width) / rest,
+        height: closing.height - (inList.height - was.height) / rest,
+      });
+    }
+    if (!left.get()) {
+      const card = measure(cardRef);
+      const box = ghostBox(now, gap.get() ?? closing, p);
+      if (card && box.y + box.height <= card.pageY - root.pageY) {
+        left.set(true);
+        scheduleOnRN(leaveComposer, id);
+      }
+    }
     if (p < LANDED_PROGRESS) return;
-    const box = ghostBox(origin.frame, from, now, p);
+    const box = ghostBox(now, gap.get() ?? closing, p);
     const off = Math.max(
       Math.abs(box.x - now.x),
       Math.abs(box.y - now.y),
@@ -254,51 +355,51 @@ function FlyingGhost({
     revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
     scheduleOnRN(finish, id);
   });
+  // A tall ghost squashes by no more than a one-line one does.
+  const squashFrom =
+    1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, (text.lineHeight + BUBBLE_PADDING_Y * 2) / origin.frame.height);
   const frameStyle = useAnimatedStyle(() => {
     if (landed.get()) return { opacity: 0 };
-    const from = anchor.get();
+    const closing = gap.get();
     const now = row.get();
-    const box = from && now ? ghostBox(origin.frame, from, now, progress.get()) : origin.frame;
-    const soft = SHARPEN(Math.min(1, Math.max(0, elapsed.get()) / SEND_SHARPEN_MS));
+    const box = closing && now ? ghostBox(now, closing, progress.get()) : origin.frame;
+    const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
+    const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
     return {
       opacity: SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
       left: box.x,
       top: box.y,
       width: box.width,
       height: box.height,
-      transform: [{ scaleY: CHAT_SCALE.sendSoftFrom + (1 - CHAT_SCALE.sendSoftFrom) * soft }],
+      transform: [{ scaleY: squashFrom + (1 - squashFrom) * soft }],
     };
   });
   const fillStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.max(0, elapsed.get()) / SEND_FILL_MS),
+    opacity: Math.min(1, Math.max(0, elapsed.get() + 1000 / 60) / SEND_FILL_MS),
   }));
   // Text that wraps the same in the bubble crossfades in place. Text that wraps differently would show
-  // both layouts at once, so the composer's lines go first and the bubble's follow, overlapping little.
-  const rewraps = useDerivedValue(() => {
-    const width = row.get()?.width;
-    return text.lines > 1 || (width !== undefined && text.textWidth > width - 2 * BUBBLE_PADDING_X + 0.5);
-  });
+  // two layouts at once, so the bubble's lines replace the composer's in one frame.
+  const rewraps = text.lines > 1;
   const composerTextStyle = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, Math.max(0, elapsed.get()) / (rewraps.get() ? SEND_SHARPEN_MS / 2 : SEND_SHARPEN_MS)),
+    opacity: 1 - Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
     width: origin.fieldWidth,
     transform: [{ translateY: -origin.scroll }],
   }));
-  const bubbleTextStyle = useAnimatedStyle(() => {
-    const from = rewraps.get() ? SEND_SHARPEN_MS / 3 : 0;
-    return {
-      opacity: Math.min(1, Math.max(0, elapsed.get() - from) / (SEND_SHARPEN_MS - from)),
-      width: row.get()?.width ?? origin.frame.width,
-    };
-  });
+  const bubbleTextStyle = useAnimatedStyle(() => ({
+    opacity: rewraps ? 1 : Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
+    width: row.get()?.width ?? origin.frame.width,
+  }));
   return (
     <Animated.View
       style={[{ position: "absolute", borderRadius: 22, borderCurve: "circular", overflow: "hidden" }, frameStyle]}
     >
-      {bubble ? (
-        <Animated.View className={bubble.className} style={[bubble.style, StyleSheet.absoluteFill, fillStyle]} />
-      ) : null}
+      <Animated.View className={fill.className} style={[fill.style, StyleSheet.absoluteFill, fillStyle]} />
       <Animated.View
-        style={[{ position: "absolute", top: BUBBLE_PADDING_Y, left: BUBBLE_PADDING_X }, composerTextStyle]}
+        style={[
+          { position: "absolute", top: BUBBLE_PADDING_Y, left: BUBBLE_PADDING_X },
+          composerTextStyle,
+          bubble && rewraps ? HIDDEN : undefined,
+        ]}
       >
         <Text className="font-sans" style={{ fontSize: 16, lineHeight: 22, color: text.color }}>
           {text.text}
@@ -313,13 +414,13 @@ function FlyingGhost({
   );
 }
 
-function ghostBox(origin: GhostFrame, from: GhostFrame, now: GhostFrame, p: number): GhostFrame {
+function ghostBox(now: GhostFrame, gap: GhostFrame, p: number): GhostFrame {
   "worklet";
   const rest = 1 - p;
   return {
-    x: now.x + (origin.x - from.x) * rest,
-    y: now.y + (origin.y - from.y) * rest,
-    width: origin.width + (now.width - origin.width) * p,
-    height: origin.height + (now.height - origin.height) * p,
+    x: now.x + gap.x * rest,
+    y: now.y + gap.y * rest,
+    width: now.width + gap.width * rest,
+    height: now.height + gap.height * rest,
   };
 }

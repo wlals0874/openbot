@@ -4,7 +4,6 @@ import { Keyboard, type LayoutChangeEvent, type NativeScrollEvent, type ScrollVi
 import { useKeyboardHandler } from "react-native-keyboard-controller";
 import {
   cancelAnimation,
-  Easing,
   ReduceMotion,
   scrollTo,
   useAnimatedReaction,
@@ -19,7 +18,14 @@ import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
-import { CHAT_MOTION, LATEST_HIDE_DISTANCE, LATEST_SHOW_DISTANCE } from "../model/chat-motion-tokens";
+import {
+  CHAT_SPRING,
+  LATEST_HIDE_DISTANCE,
+  LATEST_SHOW_DISTANCE,
+  THINKING_AFTER_PUSH,
+  THINKING_WAIT_MS,
+} from "../model/chat-motion-tokens";
+import { withChatSpring } from "../model/chat-spring";
 
 export const CHAT_ROW_GAP = 10;
 const FOCUS_GAP = 12;
@@ -43,6 +49,11 @@ const AT_END_SLACK = 16;
 const LANDING_FALLBACK_MS = 1000;
 const SEND_SETTLE_FALLBACK_MS = 1000;
 const ARRIVAL_MEASURE_FRAMES = 30;
+// Content that grows this soon after a send, such as the thinking row joining, moves on the send
+// curve; later growth, such as a streaming reply, follows on the short one.
+const SEND_GROWTH_MS = 700;
+
+type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
 
 export function useChatMotion(
   header: number,
@@ -137,6 +148,10 @@ export function useChatMotion(
   const [historyVisible, setHistoryVisible] = useState(false);
 
   const [sendSettling, setSendSettling] = useState(false);
+  // The thinking row waits until the push for a send has nearly settled, so it never appears
+  // behind the composer while the list is still moving.
+  const [thinkingHeld, setThinkingHeld] = useState(false);
+  const thinkingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pending = useRef<{ baseline: string | null } | null>(null);
   const followLatest = useRef(true);
   const [keyboardLiftBehavior, setKeyboardLiftBehavior] = useState<"whenAtEnd" | "never">("whenAtEnd");
@@ -278,6 +293,7 @@ export function useChatMotion(
       pending.current = null;
       setSendLanding(false);
       setSendSettling(false);
+      setThinkingHeld(false);
     }, SEND_SETTLE_FALLBACK_MS);
     return () => clearTimeout(timer);
   }, [sendSettling]);
@@ -329,41 +345,66 @@ export function useChatMotion(
     },
     [viewport],
   );
-  // A single scroll animation owns the offset while content grows. Retarget the running
-  // curve without another ease-in when a second send arrives before the first settles.
+  const releaseThinking = useCallback(() => {
+    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
+    thinkingTimer.current = null;
+    setThinkingHeld(false);
+  }, []);
+  useEffect(
+    () => () => {
+      if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
+    },
+    [],
+  );
+  // A single spring owns the offset while content grows. A retarget keeps its position and
+  // velocity, so a second send continues the running push instead of starting a new curve.
   const scrollViewRef = useAnimatedRef<ScrollView>();
   const position = useSharedValue(0);
   const moving = useSharedValue(false);
   const interrupted = useSharedValue(false);
+  // Where the running push ends, and where the push for the latest send started.
+  const pushTarget = useSharedValue(0);
+  const sendPushFrom = useSharedValue<number | null>(null);
   const growth = useRef(false);
   const sendUntil = useRef(0);
   const moveTo = useCallback(
-    (target: number, duration: number) => {
+    (target: number, spring: ChatSpring, send = false) => {
       scheduleOnUI(() => {
         "worklet";
-        if (interrupted.get() || dragging.get()) return;
+        if (interrupted.get() || dragging.get()) {
+          if (send) scheduleOnRN(releaseThinking);
+          return;
+        }
         const continuing = moving.get();
         if (!continuing) position.set(scrollOffset.get());
-        if (Math.abs(target - position.get()) < 0.5) return;
+        if (Math.abs(target - position.get()) < 0.5) {
+          if (send) scheduleOnRN(releaseThinking);
+          return;
+        }
+        if (send) sendPushFrom.set(position.get());
+        pushTarget.set(target);
         moving.set(true);
         position.set(
-          withTiming(
-            target,
-            {
-              duration,
-              easing: continuing ? Easing.out(Easing.quad) : Easing.inOut(Easing.quad),
-              reduceMotion: reducedMotion ? ReduceMotion.Always : ReduceMotion.System,
-            },
-            (finished) => {
-              if (!finished) return;
-              if (!interrupted.get()) scrollTo(scrollViewRef, 0, target, false);
-              moving.set(false);
-            },
-          ),
+          withChatSpring(target, spring, reducedMotion, (finished) => {
+            if (!finished) return;
+            if (!interrupted.get()) scrollTo(scrollViewRef, 0, target, false);
+            moving.set(false);
+          }),
         );
       });
     },
-    [dragging, interrupted, moving, position, reducedMotion, scrollOffset, scrollViewRef],
+    [
+      dragging,
+      interrupted,
+      moving,
+      position,
+      pushTarget,
+      reducedMotion,
+      releaseThinking,
+      scrollOffset,
+      scrollViewRef,
+      sendPushFrom,
+    ],
   );
   useAnimatedReaction(
     () => (moving.get() && !interrupted.get() ? position.get() : null),
@@ -371,14 +412,28 @@ export function useChatMotion(
       if (y !== null) scrollTo(scrollViewRef, 0, y, false);
     },
   );
+  useAnimatedReaction(
+    () => {
+      const from = sendPushFrom.get();
+      if (from === null) return false;
+      const distance = pushTarget.get() - from;
+      return !moving.get() || distance === 0 || (position.get() - from) / distance >= THINKING_AFTER_PUSH;
+    },
+    (settled) => {
+      if (!settled) return;
+      sendPushFrom.set(null);
+      scheduleOnRN(releaseThinking);
+    },
+  );
   const interrupt = useCallback(() => {
     interrupted.set(true);
     listRef.current?.cancelScroll();
     cancelAnimation(position);
     moving.set(false);
+    sendPushFrom.set(null);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = null;
-  }, [interrupted, moving, position]);
+  }, [interrupted, moving, position, sendPushFrom]);
   const resumeTouch = useCallback(() => interrupted.set(false), [interrupted]);
   const endOffset = useCallback(() => {
     const m = measurements.current;
@@ -404,7 +459,7 @@ export function useChatMotion(
         arrivalFrame.current !== null
       )
         return;
-      moveTo(endOffset(), Date.now() < sendUntil.current ? CHAT_MOTION.sendPush : CHAT_MOTION.streamGrow);
+      moveTo(endOffset(), Date.now() < sendUntil.current ? CHAT_SPRING.push : CHAT_SPRING.follow);
     },
     [content, endOffset, moveTo],
   );
@@ -420,17 +475,20 @@ export function useChatMotion(
     if (!pending.current || !lastUserId || lastUserId === pending.current.baseline) return;
     pending.current = null;
     growth.current = true;
-    sendUntil.current = Date.now() + CHAT_MOTION.sendPush;
+    sendUntil.current = Date.now() + SEND_GROWTH_MS;
     setSendSettling(false);
     reveal();
     landedSend.current = landingSend.current;
+    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
+    thinkingTimer.current = setTimeout(releaseThinking, THINKING_WAIT_MS);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = requestAnimationFrame(() => {
       arrivalFrame.current = null;
-      if (followLatest.current) moveTo(endOffset(), CHAT_MOTION.sendPush);
+      if (followLatest.current) moveTo(endOffset(), CHAT_SPRING.push, true);
+      else releaseThinking();
       setSendLanding(false);
     });
-  }, [lastUserId, moveTo, endOffset, reveal]);
+  }, [lastUserId, moveTo, endOffset, reveal, releaseThinking]);
 
   useAnimatedReaction(
     () =>
@@ -506,6 +564,9 @@ export function useChatMotion(
     interrupted.set(false);
     setKeyboardLiftBehavior("whenAtEnd");
     pending.current = { baseline: current.current.lastUserId };
+    if (thinkingTimer.current !== null) clearTimeout(thinkingTimer.current);
+    thinkingTimer.current = null;
+    setThinkingHeld(true);
     setSendSettling(true);
     landingSend.current += 1;
     setSendLanding(true);
@@ -515,7 +576,8 @@ export function useChatMotion(
     growth.current = false;
     setSendSettling(false);
     setSendLanding(false);
-  }, []);
+    releaseThinking();
+  }, [releaseThinking]);
   const leaveLatest = useCallback(() => {
     setUserScrolled(true);
     setPinnedToLatest(false);
@@ -669,7 +731,7 @@ export function useChatMotion(
         // A stopped batch can hide the last row even inside the normal show threshold.
         batchOverflow.set(!fits);
         if (!fits) leaveLatest();
-        moveTo(Math.max(state.scroll, target), arrivedSizes.length >= 3 ? CHAT_MOTION.batch : CHAT_MOTION.replyMorph);
+        moveTo(Math.max(state.scroll, target), arrivedSizes.length >= 3 ? CHAT_SPRING.push : CHAT_SPRING.follow);
       });
     },
     [batchOverflow, header, moveTo, endOffset, leaveLatest, keyboardDismissed, keyboardHeight, keyboardOffset],
@@ -687,6 +749,7 @@ export function useChatMotion(
       historyVisible,
 
       sendSettling,
+      thinkingHeld,
       composerHeight,
       composerStyle,
       keyboardHeight,
@@ -697,6 +760,7 @@ export function useChatMotion(
         (openingFollow && !holdOpening) ||
         pinnedToLatest,
       scrollOffset,
+      moving,
       dragging,
       atEnd,
       historyStyle,
@@ -729,6 +793,7 @@ export function useChatMotion(
       userScrolled,
       historyVisible,
       sendSettling,
+      thinkingHeld,
       composerHeight,
       composerStyle,
       keyboardHeight,
@@ -738,6 +803,7 @@ export function useChatMotion(
       openingFollow,
       pinnedToLatest,
       scrollOffset,
+      moving,
       dragging,
       atEnd,
       historyStyle,

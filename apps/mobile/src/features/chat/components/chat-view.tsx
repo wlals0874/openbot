@@ -9,10 +9,10 @@ import { router, useIsFocused } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import { type ReactNode, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, useColorScheme, View } from "react-native";
+import { Keyboard, useColorScheme, View, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
-import Animated, { useSharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { MobileConversationAnalytics } from "@/features/analytics/conversation";
@@ -75,6 +75,7 @@ import { queryKeys } from "@/features/workspace/model/query-keys";
 import { showsOnline } from "@/features/workspace/model/server-status";
 import { RetryLine } from "@/shared/components/states/state-views";
 import { haptics } from "@/shared/lib/haptics";
+import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
 import { useText } from "@/shared/lib/text";
 import { END_X } from "@/shared/lib/text-direction";
@@ -120,6 +121,7 @@ import { ChatQueueButton } from "./chat-queue-button";
 import { ChatSelectionBar } from "./chat-selection-bar";
 import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
+import { SendGhostLayer, useSendGhost } from "./send-ghost";
 import type { ChatQueueController } from "./use-chat-queue";
 import {
   openDictationSettings,
@@ -703,6 +705,17 @@ export function ChatView({
     holdOpening,
     catchingUp || syncPending,
   );
+  const composerCardRef = useAnimatedRef<ViewInstance>();
+  const sendGhost = useSendGhost(motion.moving, composerCardRef);
+  const composerEdge = useMemo(
+    () => ({ cardRef: composerCardRef, moving: motion.moving }),
+    [composerCardRef, motion.moving],
+  );
+  const reducedMotion = useReducedMotion();
+  const cancelSendGhosts = sendGhost.cancelAll;
+  useEffect(() => {
+    if (!isFocused) cancelSendGhosts();
+  }, [cancelSendGhosts, isFocused]);
   const atLatest = motion.atLatest;
   const showLatest = (pin: boolean) => {
     if (!detached || !showLatestMessages) {
@@ -1055,6 +1068,17 @@ export function ChatView({
       return submitted;
     }
 
+    // The text leaves the composer as a ghost that rises into its row.
+    const ghostSend =
+      isIOS &&
+      ready &&
+      !detached &&
+      !reducedMotion &&
+      !sendsToQueue &&
+      Boolean(body) &&
+      !replyTarget &&
+      !selection &&
+      files.length === 0;
     setDraft("");
     const submittedReply = replyTarget;
     setReplyTarget(null);
@@ -1067,7 +1091,7 @@ export function ChatView({
         replaces,
       );
     } else {
-      deliver(body, submittedReply ? hostMessageId(submittedReply.id) : null, files, replaces);
+      deliver(body, submittedReply ? hostMessageId(submittedReply.id) : null, files, replaces, ghostSend);
     }
     attachments.clear();
     return true;
@@ -1088,13 +1112,14 @@ export function ChatView({
     replyToMessageId: string | null,
     files: typeof attachments.items,
     replaces: readonly string[] = [],
+    ghostSend = false,
   ): OutboxMessage {
     setSelection(null);
     if (detached) showLatest(false);
     if (!sendsToQueue && ready) motion.beginSend();
     void haptics.impact();
     setShowStarter(false);
-    return outbox.add(
+    const message = outbox.add(
       target.kind === "agent"
         ? { kind: "agent", serverId: target.serverId, agentId: target.id }
         : {
@@ -1109,6 +1134,8 @@ export function ChatView({
       { text, replyToMessageId, files },
       replaces,
     );
+    if (ghostSend) sendGhost.start(outboxRowId(message));
+    return message;
   }
 
   function sendSelectionAction(instruction: string): void {
@@ -1269,7 +1296,12 @@ export function ChatView({
 
   return (
     <GestureDetector gesture={edgeBackGesture}>
-      <View className="flex-1" style={{ backgroundColor: chatBackground }}>
+      <Animated.View
+        ref={sendGhost.rootRef}
+        collapsable={false}
+        className="flex-1"
+        style={{ backgroundColor: chatBackground }}
+      >
         <ChatBackdropLayer variant="chat" active={isFocused} />
         <ChatDropTarget
           enabled={isFocused && writable && !secretRequest && !secretQuestion && !voiceOpen && !dictating}
@@ -1327,6 +1359,8 @@ export function ChatView({
                 agents={serverAgents}
                 target={target}
                 motion={motion}
+                sendGhost={sendGhost.context}
+                composerEdge={composerEdge}
                 sending={Boolean(sendingMessage)}
                 awaitingTurn={awaitingTurn}
                 keyboardOffset={keyboardOffset}
@@ -1599,6 +1633,8 @@ export function ChatView({
                     raised={raised}
                     onChangeDraft={setDraft}
                     onSend={send}
+                    sendGhost={isIOS ? sendGhost : undefined}
+                    cardRef={composerCardRef}
                     onStop={requestStop}
                     keyboardProgress={motion.keyboardProgress}
                     menuOpen={attachments.menuOpen}
@@ -1618,6 +1654,7 @@ export function ChatView({
             </KeyboardGestureArea>
           </View>
         </ChatDropTarget>
+        <SendGhostLayer ghost={sendGhost} />
         {attachments.menuAnchor && isFocused ? (
           <ChatAttachmentPanel
             anchor={attachments.menuAnchor}
@@ -1634,7 +1671,7 @@ export function ChatView({
             progress={menuProgress}
           />
         ) : null}
-      </View>
+      </Animated.View>
     </GestureDetector>
   );
 }

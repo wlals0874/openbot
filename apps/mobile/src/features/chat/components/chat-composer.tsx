@@ -29,10 +29,12 @@ import {
   type TextInputInstance,
   useColorScheme,
   View,
+  type ViewInstance,
   type ViewStyle,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  type AnimatedRef,
   cubicBezier,
   Easing,
   Extrapolation,
@@ -69,7 +71,8 @@ import { selectionColorProps } from "@/shared/lib/selection-color";
 import { useText } from "@/shared/lib/text";
 import { END_X, fieldDirectionStyle, layoutDirection, MIRROR_IN_RTL, textDirection } from "@/shared/lib/text-direction";
 import { editMentionDraft, insertMention, mentionDraft, mentionQuery } from "../model/chat-mentions";
-import { CHAT_MOTION } from "../model/chat-motion-tokens";
+import { CHAT_SPRING, REDUCED_FADE_MS } from "../model/chat-motion-tokens";
+import { withChatSpring } from "../model/chat-spring";
 import {
   composerField,
   composerFieldParts,
@@ -90,6 +93,7 @@ import { DictationMic, DictationStrip, LONG_PRESS_MS } from "./composer-dictatio
 import { addPastedFiles, ComposerPasteTarget, type PastedFiles } from "./composer-paste-target";
 import type { ComposerVoice } from "./composer-voice";
 import { ScanCropEditor } from "./scan-crop-editor";
+import type { SendGhostCapture } from "./send-ghost";
 import type { ChatAttachments, ScanCrop } from "./use-chat-attachments";
 import type { ComposerDictation } from "./use-composer-dictation";
 import { VoiceCallBar } from "./voice-call-bar";
@@ -116,6 +120,10 @@ const AnimatedGlassView = Animated.createAnimatedComponent(GlassView);
 const SHAPE_EASING = cubicBezier(0.23, 1, 0.32, 1);
 const SHAPE_EASING_FN = Easing.bezier(0.23, 1, 0.32, 1);
 const PLACEHOLDER_DURATION = 200;
+// After a send the placeholder appears once the sent text has lifted off the field.
+const SEND_PLACEHOLDER_DELAY_MS = 100;
+// A send waits at most this long for the field to take its focus back from the keyboard keeper.
+const REFOCUS_SEND_TIMEOUT_MS = 300;
 const PLACEHOLDER_EASING_FN = Easing.bezier(0.77, 0, 0.175, 1);
 const PLACEHOLDER_IN = FadeIn.duration(PLACEHOLDER_DURATION).easing(SHAPE_EASING_FN).reduceMotion(ReduceMotion.System);
 const PLACEHOLDER_OUT = FadeOut.duration(PLACEHOLDER_DURATION)
@@ -143,6 +151,8 @@ export interface ChatComposerProps {
   raised: ViewStyle["backgroundColor"];
   onChangeDraft: (value: string) => void;
   onSend: (text: string) => boolean | Promise<boolean>;
+  sendGhost?: SendGhostCapture;
+  cardRef?: AnimatedRef<ViewInstance>;
   onStop?: () => void;
   keyboardProgress: SharedValue<number>;
   menuOpen?: boolean;
@@ -217,6 +227,8 @@ export const ChatComposer = memo(function ChatComposer({
   raised,
   onChangeDraft,
   onSend,
+  sendGhost,
+  cardRef,
   onStop,
   keyboardProgress,
   menuOpen = false,
@@ -411,6 +423,16 @@ export const ChatComposer = memo(function ChatComposer({
   const resizes = useMotionPreference("composerResize");
 
   const [placeholderWidth, setPlaceholderWidth] = useState(0);
+  const placeholderShown = useSharedValue(1);
+  // Held in render after a send: the field empties in the same commit, and an animated value lands a frame late.
+  const [placeholderHeld, setPlaceholderHeld] = useState(false);
+  const placeholderTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (placeholderTimer.current) clearTimeout(placeholderTimer.current);
+    },
+    [],
+  );
   const placeholderText = dictating
     ? t("mobile.chat.voice.listening")
     : (shownSuggestion ?? placeholder ?? t("mobile.chat.composer.ask", { name: agentName }));
@@ -542,15 +564,17 @@ export const ChatComposer = memo(function ChatComposer({
   const fieldHeightValue = useSharedValue(fieldHeight);
   const lastFieldHeight = useRef(fieldHeight);
   useEffect(() => {
-    // Growing follows typing quickly; shrinking, as after a send, eases down with the list.
+    // Growing follows typing quickly; shrinking, as after a send, moves on the list's push curve.
     const shrinks = fieldHeight < lastFieldHeight.current;
     lastFieldHeight.current = fieldHeight;
     fieldHeightValue.set(
-      withTiming(fieldHeight, {
-        duration: shrinks && !reducedMotion ? CHAT_MOTION.composerResize : shapeDuration,
-        easing: SHAPE_EASING_FN,
-        reduceMotion: ReduceMotion.System,
-      }),
+      shrinks && !reducedMotion
+        ? withChatSpring(fieldHeight, CHAT_SPRING.push)
+        : withTiming(fieldHeight, {
+            duration: shapeDuration,
+            easing: SHAPE_EASING_FN,
+            reduceMotion: ReduceMotion.System,
+          }),
     );
   }, [fieldHeight, fieldHeightValue, shapeDuration, reducedMotion]);
   const fieldBoxStyle = useAnimatedStyle(() => {
@@ -581,6 +605,7 @@ export const ChatComposer = memo(function ChatComposer({
     ],
   }));
   const placeholderStyle = useAnimatedStyle(() => ({
+    opacity: placeholderShown.get(),
     transform: [
       {
         translateX:
@@ -616,6 +641,10 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     latestTextRef.current = draft;
   }, [draft]);
+  const ghostScroll = sendGhost?.inputScroll;
+  useLayoutEffect(() => {
+    if (!draft) ghostScroll?.set(0);
+  }, [draft, ghostScroll]);
 
   useEffect(() => {
     if (disabled) inputRef.current?.blur();
@@ -639,6 +668,7 @@ export const ChatComposer = memo(function ChatComposer({
 
   const sendingDictationRef = useRef(false);
   const leaveAfterSend = useRef<(() => void) | null>(null);
+  const sendAfterRefocus = useRef<(() => void) | null>(null);
   usePreventRemove(sendingDictation, ({ repeat }) => {
     leaveAfterSend.current ??= repeat;
   });
@@ -723,23 +753,55 @@ export const ChatComposer = memo(function ChatComposer({
     const input = inputRef.current;
     const fieldFocused = input?.isFocused() ?? false;
     if (!sendGate.submit(fieldFocused)) return false;
+    if (fieldFocused && keepsKeyboard && !leaveAfterSend.current) {
+      // Leaving the field commits a half-typed Korean syllable, which the gate then drops. To keep the
+      // keyboard up, focus moves to a hidden field and straight back: iOS ignores a blur and focus of
+      // the same field in one tick and closes the keyboard. The swap holds the main thread for a few
+      // frames, so the message leaves once the field has its focus back instead of freezing mid-flight.
+      keyboardKeeperRef.current?.focus();
+      input?.focus();
+      return new Promise((resolve) => {
+        const send = () => {
+          clearTimeout(timer);
+          sendAfterRefocus.current = null;
+          resolve(sendNow(text));
+        };
+        const timer = setTimeout(send, REFOCUS_SEND_TIMEOUT_MS);
+        sendAfterRefocus.current = send;
+      });
+    }
+    const accepted = sendNow(text);
+    if (accepted !== false && fieldFocused) input?.blur();
+    return accepted;
+  }
+
+  function sendNow(text: string): boolean | Promise<boolean> {
+    placeholderShown.set(0);
+    setPlaceholderHeld(true);
+    sendGhost?.capture({
+      text: displayText,
+      lines: wrap.lines,
+      visibleLines: Math.min(MAX_INPUT_LINES, wrap.lines),
+      textWidth: wrap.width,
+      lineHeight,
+      textTop: FIELD_VERTICAL_PADDING / 2,
+      color: foreground ?? "black",
+    });
     const accepted = onSend(text);
     if (accepted === false) {
+      placeholderShown.set(1);
+      setPlaceholderHeld(false);
       sendGate.focus();
       return false;
     }
+    // The placeholder waits under the sent text until it has lifted away.
+    if (placeholderTimer.current) clearTimeout(placeholderTimer.current);
+    placeholderTimer.current = setTimeout(() => {
+      placeholderTimer.current = null;
+      setPlaceholderHeld(false);
+      placeholderShown.set(withTiming(1, { duration: REDUCED_FADE_MS, reduceMotion: ReduceMotion.Never }));
+    }, SEND_PLACEHOLDER_DELAY_MS);
     onPromptSuggestionUsed?.();
-    if (fieldFocused) {
-      // Leaving the field commits a half-typed Korean syllable, which the gate then drops. To keep the
-      // keyboard up, focus moves to a hidden field and straight back: iOS ignores a blur and focus of
-      // the same field in one tick and closes the keyboard.
-      if (keepsKeyboard && !leaveAfterSend.current) {
-        keyboardKeeperRef.current?.focus();
-        input?.focus();
-      } else {
-        input?.blur();
-      }
-    }
     return accepted;
   }
 
@@ -959,6 +1021,7 @@ export const ChatComposer = memo(function ChatComposer({
         </NativeText>
         <GestureDetector gesture={pan}>
           <AnimatedGlassView
+            ref={cardRef}
             glassEffectStyle={liquidGlassAvailable ? "regular" : "none"}
             style={[
               {
@@ -1061,6 +1124,8 @@ export const ChatComposer = memo(function ChatComposer({
             <View>
               <Animated.View style={[{ overflow: "hidden" }, fieldBoxStyle]}>
                 <Animated.View
+                  ref={sendGhost?.fieldRef}
+                  collapsable={sendGhost ? false : undefined}
                   style={[{ position: "absolute", left: FIELD_INSET, right: FIELD_INSET, bottom: 0 }, fieldSlideStyle]}
                 >
                   {keepsKeyboard ? (
@@ -1094,6 +1159,11 @@ export const ChatComposer = memo(function ChatComposer({
                       autoCapitalize="sentences"
                       multiline
                       scrollEnabled={wrap.lines > MAX_INPUT_LINES}
+                      onScroll={
+                        ghostScroll
+                          ? ({ nativeEvent }) => ghostScroll.set(Math.max(0, nativeEvent.contentOffset.y))
+                          : undefined
+                      }
                       returnKeyType="default"
                       submitBehavior="newline"
                       {...selectionColorProps(foreground)}
@@ -1133,6 +1203,7 @@ export const ChatComposer = memo(function ChatComposer({
                       onFocus={() => {
                         sendGate.focus();
                         setFocused(true);
+                        sendAfterRefocus.current?.();
                       }}
                       onBlur={() => setFocused(false)}
                       onChangeText={(text) => {
@@ -1205,25 +1276,26 @@ export const ChatComposer = memo(function ChatComposer({
                     </TextInput>
                   </ComposerPasteTarget>
                 </Animated.View>
-                {displayText ? null : (
-                  <Animated.View
-                    accessible={false}
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    pointerEvents="none"
-                    style={[
-                      {
-                        position: "absolute",
-                        left: FIELD_INSET,
-                        right: trailingInset,
-                        top: 0,
-                        bottom: 0,
-                        justifyContent: "center",
-                        alignItems: "flex-start",
-                      },
-                      placeholderStyle,
-                    ]}
-                  >
+                {/* Stays mounted so its opacity is current when the field empties on a send. */}
+                <Animated.View
+                  accessible={false}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  pointerEvents="none"
+                  style={[
+                    {
+                      position: "absolute",
+                      left: FIELD_INSET,
+                      right: trailingInset,
+                      top: 0,
+                      bottom: 0,
+                      justifyContent: "center",
+                      alignItems: "flex-start",
+                    },
+                    placeholderStyle,
+                  ]}
+                >
+                  {displayText || placeholderHeld ? null : (
                     <LayoutAnimationConfig skipEntering skipExiting>
                       <Animated.View
                         key={placeholderText}
@@ -1249,8 +1321,8 @@ export const ChatComposer = memo(function ChatComposer({
                         ) : null}
                       </Animated.View>
                     </LayoutAnimationConfig>
-                  </Animated.View>
-                )}
+                  )}
+                </Animated.View>
                 {dictating ? (
                   <Pressable accessible={false} style={{ position: "absolute", inset: 0 }} onPress={finishDictation} />
                 ) : null}

@@ -2,42 +2,20 @@ import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useState } from "react";
 import { type ColorValue, Pressable, View } from "react-native";
-import Animated, { cubicBezier, Easing, ReduceMotion, withTiming } from "react-native-reanimated";
+import Animated, { cubicBezier, FadeIn, ReduceMotion } from "react-native-reanimated";
 import { BloubAvatarPreview } from "@/features/agents/components/bloub-avatar";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
+import { REDUCED_FADE_IN, SEND_SHARPEN_MS } from "../model/chat-motion-tokens";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-const FADE_IN = {
-  duration: 260,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.Never,
-};
-const MOVE_IN = {
-  duration: 320,
-  easing: EASE_OUT,
-  reduceMotion: ReduceMotion.System,
-};
 const LABEL_LINES = 2;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
-
-function activityEntering() {
-  "worklet";
-  return {
-    initialValues: {
-      opacity: 0,
-      transform: [{ translateY: 10 }, { scale: 0.92 }],
-    },
-    animations: {
-      opacity: withTiming(1, FADE_IN),
-      transform: [{ translateY: withTiming(0, MOVE_IN) }, { scale: withTiming(1, MOVE_IN) }],
-    },
-  };
-}
+// The row rises into view with the list from under the composer, so it only fades in.
+const ACTIVITY_IN = FadeIn.duration(SEND_SHARPEN_MS).reduceMotion(ReduceMotion.Never);
 
 export interface ChatActivitySpec {
   key: string;
@@ -48,6 +26,10 @@ export interface ChatActivitySpec {
   online: boolean;
   animateAvatar: boolean;
   shimmer: boolean;
+  // Its reply is taking over: the row fades out where it stands.
+  leaving?: boolean;
+  // Its reply has unfolded above it: the row keeps its room unseen until the list lets it go.
+  gone?: boolean;
   onPress?: () => void;
 }
 
@@ -65,7 +47,7 @@ export function ChatActivityRow({
   const [pressed, setPressed] = useState(false);
   const { onPress } = spec;
   return (
-    <Animated.View entering={reducedMotion ? undefined : activityEntering}>
+    <Animated.View entering={reducedMotion ? REDUCED_FADE_IN : ACTIVITY_IN}>
       <Pressable
         accessible
         accessibilityLiveRegion="polite"

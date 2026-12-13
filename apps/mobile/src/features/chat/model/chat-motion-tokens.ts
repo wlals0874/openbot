@@ -1,4 +1,4 @@
-import { Easing, ReduceMotion } from "react-native-reanimated";
+import { Easing, FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 
 // One set of timings for everything that moves in a chat, so sends, replies, the latest button and
 // the composer share one rhythm. Curves decelerate without overshoot. The scroll view interpolates changes in content height on the UI thread.
@@ -17,8 +17,56 @@ export const CHAT_MOTION = {
   latestPress: 90,
 } as const;
 
+// Critically damped springs: fast from the first frame, then a long settle with no overshoot. A
+// retarget keeps the running velocity, so a second send continues the first push instead of
+// starting over. Measured against reference apps, a send push covers 43% of its distance by 83ms,
+// 78% by 167ms, 95% by 300ms and stops at about 450ms.
+function criticalSpring(omega: number) {
+  return {
+    mass: 1,
+    stiffness: omega * omega,
+    damping: 2 * omega,
+    overshootClamping: true,
+    energyThreshold: 1e-5,
+    reduceMotion: ReduceMotion.System,
+  } as const;
+}
+
+export const CHAT_SPRING = {
+  // The list push for a send, the sent bubble's flight and the composer shrinking after it.
+  push: criticalSpring(17.5),
+  // The list following a streaming reply as it grows a line: the same curve over about 180ms.
+  follow: criticalSpring(44),
+  // A reply rising out from under the composer edge: most of the way in 100ms, then a tail.
+  rise: criticalSpring(26),
+} as const;
+
+// The share of a send push after which the thinking row may join, and the longest it waits.
+export const THINKING_AFTER_PUSH = 0.95;
+export const THINKING_WAIT_MS = 550;
+// Phases of the sent bubble: its colour fills in, and it sharpens from soft.
+export const SEND_FILL_MS = 50;
+export const SEND_SHARPEN_MS = 120;
+// A reply starts this far below the composer's top edge.
+export const REPLY_RISE_FROM = 24;
+// Until it sharpens, a new bubble is drawn this faint and this short. Native blur needs the SwiftUI
+// filter path, which React Native leaves off, so opacity and height stand in for it.
+export const SEND_SOFT_OPACITY = 0.5;
+// With reduced motion nothing moves; rows fade in this long.
+export const REDUCED_FADE_MS = 150;
+export const REDUCED_FADE_IN = FadeIn.duration(REDUCED_FADE_MS).reduceMotion(ReduceMotion.Never);
+// The waiting row gives way to its reply this fast.
+export const WAITING_OUT_MS = 70;
+export const WAITING_OUT = FadeOut.duration(WAITING_OUT_MS).reduceMotion(ReduceMotion.Never);
+// When a reply shows its first word, its waiting row starts fading where it stands and the reply
+// unfolds a frame later, rising from under the composer into the room the row keeps until the reply
+// is measured. The row is gone within WAITING_OUT_MS.
+export const WAITING_HANDOFF_MS = 1000 / 60;
+export const WAITING_FADE_MS = WAITING_OUT_MS - 2000 / 60;
+
 export const CHAT_SCALE = {
   bubbleFrom: 0.97,
+  sendSoftFrom: 0.92,
   latestFrom: 0.85,
   latestPressed: 1.12,
 } as const;

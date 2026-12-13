@@ -2,8 +2,15 @@ import { Image } from "expo-image";
 import { Typography } from "heroui-native";
 import X from "lucide-react-native/icons/x";
 import { useState } from "react";
-import { Pressable, View, type ViewStyle } from "react-native";
-import Animated, { cubicBezier, Easing, Keyframe, LinearTransition, ReduceMotion } from "react-native-reanimated";
+import { Pressable, View, type ViewInstance, type ViewStyle } from "react-native";
+import Animated, {
+  type AnimatedRef,
+  cubicBezier,
+  Easing,
+  Keyframe,
+  LinearTransition,
+  ReduceMotion,
+} from "react-native-reanimated";
 import { useText } from "@/shared/lib/text";
 import { attachmentTypeLabel } from "./attachment-preview";
 import type { ChatAttachment } from "./use-chat-attachments";
@@ -31,6 +38,7 @@ export function localPreviewUri(item: Pick<ChatAttachment, "mimeType" | "uri" | 
 }
 
 export function ComposerAttachmentTile({
+  flightRef,
   item,
   index,
   count,
@@ -40,6 +48,8 @@ export function ComposerAttachmentTile({
   onPreview,
   onRemove,
 }: {
+  // A photo sent on its own flies from this tile into its row (send-ghost.tsx).
+  flightRef?: AnimatedRef<ViewInstance>;
   item: ChatAttachment;
   index: number;
   count: number;
@@ -55,6 +65,8 @@ export function ComposerAttachmentTile({
   const [pressed, setPressed] = useState(false);
   return (
     <Animated.View
+      ref={flightRef}
+      collapsable={flightRef ? false : undefined}
       entering={TILE_ENTER}
       exiting={TILE_EXIT}
       layout={TILE_REFLOW}

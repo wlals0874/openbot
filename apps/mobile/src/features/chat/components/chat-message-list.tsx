@@ -254,6 +254,22 @@ const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 // that already arrived stay out of sight until it rises.
 const FOLDED = { height: 0, overflow: "hidden" } as const;
 
+const PHOTO_TARGET = { maxWidth: "100%" } as const;
+// Hidden until the photo flying from the composer lands on it, then shown in that same frame.
+function PhotoFlightTarget({ children, flightId }: PropsWithChildren<{ flightId: string | undefined }>) {
+  const ghost = useContext(SendGhostContext);
+  const targetRef = flightId ? ghost?.targetFor(flightId) : undefined;
+  const revealed = ghost?.revealed;
+  const hidesForGhost = useAnimatedStyle(() => ({
+    opacity: flightId && !revealed?.get().includes(flightId) ? 0 : 1,
+  }));
+  return (
+    <Animated.View ref={targetRef} collapsable={false} style={[PHOTO_TARGET, hidesForGhost]}>
+      {children}
+    </Animated.View>
+  );
+}
+
 function ChatBubble({
   children,
   agent,
@@ -1067,17 +1083,31 @@ const MessageRow = memo(function MessageRow({
             alignment={message.author === "user" ? "right" : "left"}
           />
         ) : null}
-        {(gallery.length > 1 ? files.filter((attachment) => !isStackImage(attachment)) : files).map((attachment) => (
-          <ChatAttachmentView
-            key={attachment.id}
-            attachment={attachment}
-            serverId={serverId}
-            alignment={message.author === "user" ? "right" : "left"}
-            upload={fileUpload(attachment)}
-            tint={shared.attachmentTint}
-            visual={message.visual}
-          />
-        ))}
+        {(gallery.length > 1 ? files.filter((attachment) => !isStackImage(attachment)) : files).map((attachment) => {
+          const view = (
+            <ChatAttachmentView
+              key={attachment.id}
+              attachment={attachment}
+              serverId={serverId}
+              alignment={message.author === "user" ? "right" : "left"}
+              upload={fileUpload(attachment)}
+              tint={shared.attachmentTint}
+              visual={message.visual}
+            />
+          );
+          // A photo sent on its own lands here from its composer tile. The frame stays in the tree after
+          // the flight, so the photo is not drawn again.
+          return message.kind === "message" &&
+            message.author === "user" &&
+            files.length === 1 &&
+            gallery.length === 1 ? (
+            <PhotoFlightTarget key={attachment.id} flightId={flightId}>
+              {view}
+            </PhotoFlightTarget>
+          ) : (
+            view
+          );
+        })}
         {upload && upload.completed < (message.attachments?.length ?? 0) ? (
           <Button variant="ghost" size="sm" className="self-end" isDisabled={upload.cancelling} onPress={upload.cancel}>
             <Button.Label>
@@ -2794,7 +2824,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     </>
   );
 
-  const pullStyle = useAnimatedStyle(() => ({ transform: [{ translateY: -(pullShift?.get() ?? 0) }] }));
+  const swapShift = motion.swapShift;
+  const pullStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: swapShift.get() - (pullShift?.get() ?? 0) }],
+  }));
   const body = (
     <Animated.View
       onTouchStart={(event) => {

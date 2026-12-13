@@ -121,6 +121,7 @@ import { chatMarkdownIsPlain } from "./chat-markdown";
 import type { OutboxRowStatus } from "./chat-outbox-status";
 import { ChatQueueButton } from "./chat-queue-button";
 import { ChatSelectionBar } from "./chat-selection-bar";
+import { localPreviewUri } from "./composer-attachment-tile";
 import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
 import { SendGhostLayer, useSendGhost } from "./send-ghost";
@@ -735,9 +736,10 @@ export function ChatView({
       else motion.scrollToLatest();
       return;
     }
+    motion.leaveForLatest();
     void showLatestMessages().then(
       () => motion.returnToLatest(pin),
-      () => undefined,
+      () => motion.stayForLatest(),
     );
   };
   const liquidGlassAvailable = isLiquidGlassAvailable() && !reducedTransparency;
@@ -1093,6 +1095,14 @@ export function ChatView({
       !selection &&
       files.length === 0 &&
       chatMarkdownIsPlain(body);
+    // A photo sent on its own flies from its tile into its frame in the row.
+    const photo =
+      isIOS && ready && !detached && !reducedMotion && !sendsToQueue && !body && !replyTarget && !selection
+        ? files.length === 1 && files[0]
+          ? localPreviewUri(files[0])
+          : null
+        : null;
+    if (photo) sendGhost.captureImage(photo);
     setDraft("");
     const submittedReply = replyTarget;
     setReplyTarget(null);
@@ -1105,7 +1115,13 @@ export function ChatView({
         replaces,
       );
     } else {
-      deliver(body, submittedReply ? hostMessageId(submittedReply.id) : null, files, replaces, ghostSend);
+      deliver(
+        body,
+        submittedReply ? hostMessageId(submittedReply.id) : null,
+        files,
+        replaces,
+        ghostSend || photo !== null,
+      );
     }
     attachments.clear();
     return true;

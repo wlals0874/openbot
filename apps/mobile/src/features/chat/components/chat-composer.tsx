@@ -1102,6 +1102,7 @@ export const ChatComposer = memo(function ChatComposer({
                   {files.map((item, index) => (
                     <ComposerAttachmentTile
                       key={item.id}
+                      flightRef={index === 0 && files.length === 1 ? sendGhost?.tileRef : undefined}
                       item={item}
                       index={index}
                       count={files.length}

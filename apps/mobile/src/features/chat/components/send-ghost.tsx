@@ -1,3 +1,4 @@
+import { Image } from "expo-image";
 import {
   type ComponentProps,
   createContext,
@@ -19,6 +20,7 @@ import Animated, {
   useAnimatedStyle,
   useFrameCallback,
   useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { runOnUISync, scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { CHAT_SCALE, CHAT_SPRING, SEND_FILL_MS, SEND_SHARPEN_MS, SEND_SOFT_OPACITY } from "../model/chat-motion-tokens";
@@ -42,6 +44,11 @@ const BUBBLE_PADDING_X = 16;
 const BUBBLE_PADDING_Y = 12;
 const MAX_REVEALED = 24;
 const SHARPEN = Easing.out(Easing.cubic);
+// A photo sent on its own flies from its composer tile into its frame in the row, on the same curve.
+// It rounds from the tile's corners to the frame's, and hands over to the row in a short crossfade:
+// the row may still draw it blurred while it uploads.
+const TILE_RADIUS = 16;
+const PHOTO_RADIUS = 18;
 const HIDDEN = { opacity: 0 };
 
 type GhostFrame = { x: number; y: number; width: number; height: number };
@@ -65,7 +72,8 @@ type GhostBubble = { id: string; children: ReactNode };
 
 type Flight = {
   id: string;
-  text: GhostText;
+  text: GhostText | null;
+  image: string | null;
   origin: GhostOrigin;
   fill: GhostFill;
   targetRef: AnimatedRef<ViewInstance>;
@@ -82,9 +90,10 @@ function frameInRoot(frame: WindowFrame, root: WindowFrame): GhostFrame {
 export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<ViewInstance>, list: ListFrame) {
   const rootRef = useAnimatedRef<ViewInstance>();
   const fieldRef = useAnimatedRef<ViewInstance>();
+  const tileRef = useAnimatedRef<ViewInstance>();
   const inputScroll = useSharedValue(0);
   const revealed = useSharedValue<string[]>([]);
-  const captured = useRef<{ text: GhostText; origin: GhostOrigin } | null>(null);
+  const captured = useRef<{ text: GhostText | null; image: string | null; origin: GhostOrigin } | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const fill = useRef<GhostFill>(NO_FILL);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -132,6 +141,19 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     [leaveComposer, reveal],
   );
 
+  // A photo's flight stays over its row while it hands over.
+  const finishAfter = useCallback(
+    (id: string, delay: number) => {
+      const timer = timers.current.get(id);
+      if (timer !== undefined) clearTimeout(timer);
+      timers.current.set(
+        id,
+        setTimeout(() => finish(id), delay),
+      );
+    },
+    [finish],
+  );
+
   // Called by the composer before it clears: where the text stands now, line by line. Measured
   // synchronously so the ghost is drawn in the same frame the field empties.
   const capture = useCallback(
@@ -162,9 +184,24 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
           scroll: inputScroll.get(),
         };
       });
-      captured.current = origin ? { text, origin } : null;
+      captured.current = origin ? { text, image: null, origin } : null;
     },
     [cardRef, fieldRef, inputScroll, rootRef],
+  );
+
+  // Called before the composer clears its tiles: where the photo's tile stands now.
+  const captureImage = useCallback(
+    (image: string) => {
+      const frame = runOnUISync(() => {
+        "worklet";
+        const root = measure(rootRef);
+        const tile = measure(tileRef);
+        if (!root || !tile || tile.width <= 0) return null;
+        return frameInRoot(tile, root);
+      });
+      captured.current = frame ? { text: null, image, origin: { frame, fieldWidth: 0, scroll: 0 } } : null;
+    },
+    [rootRef, tileRef],
   );
 
   // Called with the row the send became, in the same update that adds the row.
@@ -234,6 +271,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   return {
     rootRef,
     fieldRef,
+    tileRef,
     cardRef,
     list,
     inputScroll,
@@ -242,8 +280,10 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     flights,
     caretHidden,
     capture,
+    captureImage,
     start,
     finish,
+    finishAfter,
     leaveComposer,
     cancelAll,
     context,
@@ -252,7 +292,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
 
 type SendGhost = ReturnType<typeof useSendGhost>;
 export type SendGhostRegistration = SendGhost["context"];
-export type SendGhostCapture = Pick<SendGhost, "fieldRef" | "inputScroll" | "capture" | "caretHidden">;
+export type SendGhostCapture = Pick<SendGhost, "fieldRef" | "tileRef" | "inputScroll" | "capture" | "caretHidden">;
 export const SendGhostContext = createContext<SendGhostRegistration | null>(null);
 
 export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
@@ -272,8 +312,8 @@ export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
 }
 
 function FlyingGhost({
-  ghost: { rootRef, cardRef, list, revealed, moving, finish, leaveComposer },
-  flight: { id, text, origin, fill, targetRef, bubble },
+  ghost: { rootRef, cardRef, list, revealed, moving, finish, finishAfter, leaveComposer },
+  flight: { id, text, image, origin, fill, targetRef, bubble },
 }: {
   ghost: SendGhost;
   flight: Flight;
@@ -371,11 +411,26 @@ function FlyingGhost({
     landed.set(true);
     const shown = revealed.get();
     revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
-    scheduleOnRN(finish, id);
+    if (image) scheduleOnRN(finishAfter, id, SEND_SHARPEN_MS);
+    else scheduleOnRN(finish, id);
   });
-  // A tall ghost squashes by no more than a one-line one does.
-  const squashFrom =
-    1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, (text.lineHeight + BUBBLE_PADDING_Y * 2) / origin.frame.height);
+  // A tall ghost squashes by no more than a one-line one does. A photo keeps its shape.
+  const squashFrom = text
+    ? 1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, (text.lineHeight + BUBBLE_PADDING_Y * 2) / origin.frame.height)
+    : 1;
+  const photoStyle = useAnimatedStyle(() => {
+    const closing = gap.get();
+    const now = row.get();
+    const box = closing && now ? ghostBox(now, closing, progress.get()) : origin.frame;
+    return {
+      opacity: landed.get() ? withTiming(0, { duration: SEND_SHARPEN_MS, easing: SHARPEN }) : 1,
+      left: box.x,
+      top: box.y,
+      width: box.width,
+      height: box.height,
+      borderRadius: TILE_RADIUS + (PHOTO_RADIUS - TILE_RADIUS) * Math.min(1, progress.get()),
+    };
+  });
   const frameStyle = useAnimatedStyle(() => {
     if (landed.get()) return { opacity: 0 };
     const closing = gap.get();
@@ -397,7 +452,7 @@ function FlyingGhost({
   }));
   // Text that wraps the same in the bubble crossfades in place. Text that wraps differently would show
   // two layouts at once, so the bubble's lines replace the composer's in one frame.
-  const rewraps = text.lines > 1;
+  const rewraps = (text?.lines ?? 0) > 1;
   const composerTextStyle = useAnimatedStyle(() => ({
     opacity: 1 - Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
     width: origin.fieldWidth,
@@ -407,6 +462,13 @@ function FlyingGhost({
     opacity: rewraps ? 1 : Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
     width: row.get()?.width ?? origin.frame.width,
   }));
+  if (image)
+    return (
+      <Animated.View style={[{ position: "absolute", borderCurve: "continuous", overflow: "hidden" }, photoStyle]}>
+        <Image source={image} contentFit="cover" transition={0} style={StyleSheet.absoluteFill} />
+      </Animated.View>
+    );
+  if (!text) return null;
   return (
     <Animated.View
       style={[{ position: "absolute", borderRadius: 22, borderCurve: "circular", overflow: "hidden" }, frameStyle]}

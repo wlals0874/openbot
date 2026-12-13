@@ -18,7 +18,13 @@ import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
-import { CHAT_SPRING, LATEST_HIDE_DISTANCE, LATEST_SHOW_DISTANCE } from "../model/chat-motion-tokens";
+import {
+  CHAT_EASE_IN_OUT,
+  CHAT_EASE_OUT,
+  CHAT_SPRING,
+  LATEST_HIDE_DISTANCE,
+  LATEST_SHOW_DISTANCE,
+} from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
 
 export const CHAT_ROW_GAP = 10;
@@ -58,6 +64,14 @@ const SEND_LIFT_HOLD_MS = 1200;
 const COMPOSER_STEP = 12;
 // The composer counts as resizing until it has kept its height this long.
 const COMPOSER_SETTLE_MS = 300;
+// A window of older rows has no latest rows below it, so going to the latest swaps the whole list.
+// The old rows slide up this far as they fade, and the latest rise from as far below on the push
+// curve, so the swap reads as moving down the conversation instead of a cut.
+const LATEST_SWAP_SHIFT = 40;
+const LATEST_SWAP_OUT_MS = 150;
+const LATEST_SWAP_IN_MS = 200;
+// The old rows come back if the latest ones have not arrived by then.
+const LATEST_SWAP_GIVE_UP_MS = 3000;
 
 type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
 
@@ -166,6 +180,10 @@ export function useChatMotion(
   // Where the list was, and whether it followed the end, when the finger came down.
   const dragFrom = useRef<{ offset: number; following: boolean } | null>(null);
   const followLatest = useRef(true);
+  // From the moment the person sends, the list stays on the real end wherever the send came from:
+  // through the send, the thinking row and a reply that arrives and grows. No reading of "near the
+  // end" lets it go; only the person's own drag up does.
+  const sendPinned = useRef(false);
   // The UI-thread copy of followLatest: while the list follows the end, the latest button stays away.
   const following = useSharedValue(true);
   const [followingEnd, setFollowingEnd] = useState(true);
@@ -535,7 +553,7 @@ export function useChatMotion(
       if (
         !shown.current ||
         !followLatest.current ||
-        !growth.current ||
+        !(growth.current || sendPinned.current) ||
         height <= previous ||
         pending.current ||
         arrivalFrame.current !== null
@@ -683,11 +701,75 @@ export function useChatMotion(
       scheduleOnRN(setUserScrolled, true);
     },
   );
+  const swapping = useSharedValue(false);
+  const swapOpacity = useSharedValue(1);
+  const swapShift = useSharedValue(0);
   const historyStyle = useAnimatedStyle(() => ({
-    opacity: withTiming(revealed.get() ? 1 : 0, { duration: 150, reduceMotion: ReduceMotion.System }),
+    opacity: swapping.get()
+      ? swapOpacity.get()
+      : withTiming(revealed.get() ? 1 : 0, { duration: 150, reduceMotion: ReduceMotion.System }),
   }));
+  const swapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const swapFrame = useRef<number | null>(null);
+  const swapPending = useRef(false);
+  const swapIn = useCallback(
+    (from: number) => {
+      if (swapTimer.current !== null) clearTimeout(swapTimer.current);
+      swapTimer.current = null;
+      swapPending.current = false;
+      if (!swapping.get()) return;
+      swapShift.set(from);
+      swapShift.set(withChatSpring(0, CHAT_SPRING.push));
+      swapOpacity.set(
+        withTiming(
+          1,
+          { duration: LATEST_SWAP_IN_MS, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System },
+          (done) => {
+            if (done) swapping.set(false);
+          },
+        ),
+      );
+    },
+    [swapping, swapShift, swapOpacity],
+  );
+  const leaveForLatest = useCallback(() => {
+    if (reducedMotion || !shown.current) return;
+    swapPending.current = true;
+    swapping.set(true);
+    const out = { duration: LATEST_SWAP_OUT_MS, easing: CHAT_EASE_IN_OUT, reduceMotion: ReduceMotion.System };
+    swapOpacity.set(withTiming(0, out));
+    swapShift.set(withTiming(-LATEST_SWAP_SHIFT, out));
+    if (swapTimer.current !== null) clearTimeout(swapTimer.current);
+    swapTimer.current = setTimeout(() => swapIn(swapShift.get()), LATEST_SWAP_GIVE_UP_MS);
+  }, [reducedMotion, swapping, swapOpacity, swapShift, swapIn]);
+  // The latest rows come in once the new list sits at its end, never on a frame of the old one.
+  useLayoutEffect(() => {
+    if (!latestGeneration || !swapPending.current) return;
+    const started = Date.now();
+    let frames = 0;
+    if (swapFrame.current !== null) cancelAnimationFrame(swapFrame.current);
+    swapFrame.current = requestAnimationFrame(function land() {
+      swapFrame.current = null;
+      const state = listRef.current?.getState();
+      const placed = state !== undefined && state.data.length > 0 && state.distanceFromEnd <= LANDED_DISTANCE;
+      frames = placed ? frames + 1 : 0;
+      if (frames >= 2 || Date.now() - started >= LANDING_FALLBACK_MS) swapIn(LATEST_SWAP_SHIFT);
+      else swapFrame.current = requestAnimationFrame(land);
+    });
+  }, [latestGeneration, swapIn]);
+  const stayForLatest = useCallback(() => {
+    if (swapPending.current) swapIn(swapShift.get());
+  }, [swapIn, swapShift]);
+  useEffect(
+    () => () => {
+      if (swapTimer.current !== null) clearTimeout(swapTimer.current);
+      if (swapFrame.current !== null) cancelAnimationFrame(swapFrame.current);
+    },
+    [],
+  );
   const sendHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const beginSend = useCallback(() => {
+    sendPinned.current = true;
     setOpeningFollow(false);
     setPinnedToLatest(false);
     // A send from screens up glides the whole way down on the push curve. The rows on the way are
@@ -748,6 +830,7 @@ export function useChatMotion(
       // past the end while the finger was down.
       const from = dragFrom.current;
       const follow = near || (from?.following === true && scrollY >= from.offset - END_SLACK);
+      if (!follow) sendPinned.current = false;
       growth.current = follow;
       setFollowing(follow);
     },
@@ -770,6 +853,7 @@ export function useChatMotion(
       setOpeningFollow(false);
       setPinnedToLatest(false);
       dragFrom.current = null;
+      sendPinned.current = false;
       if (unread) setFollowing(false);
       else leaveLatest();
       const startDrags = drags.current;
@@ -855,7 +939,7 @@ export function useChatMotion(
   const followArrival = useCallback(
     (firstNewId: string, readFromId?: string) => {
       if (arrivalFrame.current !== null) return;
-      const following = atLatestNow.current || growth.current;
+      const following = atLatestNow.current || growth.current || sendPinned.current;
       if (!shown.current || pending.current || !followLatest.current || !following) return;
       const startDrags = drags.current;
       let frames = 0;
@@ -898,6 +982,13 @@ export function useChatMotion(
           measured && arrivedSizes.length >= 3
             ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
             : endOffset();
+        // After a send, a reply taller than the room still keeps the list on the end.
+        if (sendPinned.current) {
+          growth.current = true;
+          batchOverflow.set(false);
+          moveTo(Math.max(state.scroll, endOffset()), CHAT_SPRING.push);
+          return;
+        }
         const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, header + FOCUS_GAP);
         const fits = measured && end - target <= END_SLACK;
         growth.current = fits;
@@ -958,6 +1049,9 @@ export function useChatMotion(
       followArrival,
       openAt,
       returnToLatest,
+      leaveForLatest,
+      stayForLatest,
+      swapShift,
       latestGeneration,
     }),
     [
@@ -1005,6 +1099,9 @@ export function useChatMotion(
       followArrival,
       openAt,
       returnToLatest,
+      leaveForLatest,
+      stayForLatest,
+      swapShift,
       latestGeneration,
     ],
   );

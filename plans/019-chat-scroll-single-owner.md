@@ -75,14 +75,31 @@ themselves. Line numbers are those of `99d8b03a0`.
 
 ## Outcome
 
-- `37c9996cd` turned L1 off as soon as the list showed. That broke the opening: the library's own first
-  placement finished on another path and moved the list after the reveal (simulator, 8 opening scenes:
-  56 one-frame jumps against 11). `4d1a8b956` gives L1 back to the library for the opening settle only
-  (hidden list and the first 600 ms). A waiting question and the latest swap are placed by the engine
-  (`motionDriver` → `place`), and a running spring takes the new end as its target.
+- `37c9996cd` turns L1 off as soon as the list shows. A first simulator count read this as a broken
+  opening (56 one-frame jumps against 11). Recorded again with the app data wiped and base and branch
+  back to back, the base gave the same high count: the simulator had drifted, the change had not broken
+  the opening. `4d1a8b956` still gives L1 back to the library for the opening settle only (hidden list
+  and the first 600 ms), the same path the base takes there. A waiting question and the latest swap are
+  placed by the engine (`motionDriver` → `place`), and a running spring takes the new end as its target.
 - `liftFrozen` is set in the same frame a push starts, not a frame later through a reaction.
 - The library keeps L2-data (older history put above), L2-size while the engine does not follow the end,
   L3 and L4 while the engine rests (`liftFreeze`), and L6.
+
+## Measurement
+
+Simulator, `chat.offsetJump` per scene, app data wiped before each run, base `64ff94765` and branch
+`34d138439` recorded back to back, two runs each (f3 one run). Jumps in the first 400 ms of a scene are the
+opening placement and vary between runs of the same build; they are counted apart.
+
+| Fixture | Base after 400 ms | Branch after 400 ms | Base, all | Branch, all |
+|---|---|---|---|---|
+| f1 openings (8 scenes) | 1, 2 | 1, 1 | 8, 7 | 8, 6 |
+| f2 streaming (6 scenes) | 5, 5 | 4, 4 | 9, 12 | 10, 12 |
+| f4 streaming, real turn ids (6 scenes) | 0, 0 | 0, 0 | 5, 7 | 6, 6 |
+| f3 keyboard, drag, background (6 scenes) | 8 | 9 | 17 | 18 |
+
+The one f3 jump more is older history landing: the base missed it and refixed it a frame later, the
+branch kept it in the library and logged two writes in the same frame, ending at the same place.
 
 ## Patches
 

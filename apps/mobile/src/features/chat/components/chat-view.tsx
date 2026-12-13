@@ -36,6 +36,7 @@ import type { QuestionPromptController } from "@/features/chat/components/use-qu
 import { VoiceAgentAvatar } from "@/features/chat/components/voice-call-bar";
 import { useOutbox } from "@/features/chat/context/outbox-context";
 import { usePublishedQueuedChat } from "@/features/chat/context/queued-messages-context";
+import { latestButtonShown } from "@/features/chat/model/chat-arrival-policy";
 import {
   type ChatBubbleMessage,
   type ChatMessage,
@@ -720,7 +721,7 @@ export function ChatView({
     }),
     [listTopRef, motion.scrollViewRef, motion.scrollOffset, insets.top],
   );
-  const sendGhost = useSendGhost(motion.moving, composerCardRef, listFrame);
+  const sendGhost = useSendGhost(motion.moving, composerCardRef, listFrame, outboxKey);
   const composerEdge = useMemo(
     () => ({ cardRef: composerCardRef, moving: motion.moving, list: listFrame }),
     [composerCardRef, motion.moving, listFrame],
@@ -1478,7 +1479,7 @@ export function ChatView({
                     <ChatEndPullRing pull={endPull} target={target} leadAgentId={channelLeadAgentId} />
                   ) : null}
                   {!voiceOpen &&
-                  (detached || (!motion.atBottom && motion.farFromLatest)) &&
+                  latestButtonShown(detached, motion.atBottom, motion.farFromLatest) &&
                   motion.historyVisible &&
                   messages.length > 0 ? (
                     <ChatLatestButton

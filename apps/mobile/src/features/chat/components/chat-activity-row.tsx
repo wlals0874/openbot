@@ -31,12 +31,26 @@ import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import {
   ACTIVITY_SWAP_MS,
   CHAT_EASE_OUT,
+  CHAT_MOTION,
   REDUCED_FADE_IN,
   REPLY_SURFACE_MORPH,
   SEND_SHARPEN_MS,
   STATUS_PILL,
 } from "../model/chat-motion-tokens";
-import { type MorphRect, pillMinWidth } from "../model/reply-morph";
+import { pillMinWidth } from "../model/reply-morph";
+import {
+  claimPill,
+  closePillSlot,
+  expirePill,
+  offerPill,
+  openPillSlot,
+  type PillOffer,
+  type PillSlots,
+  pillTask,
+  pillToken,
+  retirePill,
+  storePillRect,
+} from "../model/reply-pill";
 import { ComposerEdgeContext } from "./composer-emerge";
 import { placeInList } from "./list-frame";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
@@ -53,28 +67,47 @@ const LABEL_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduc
 
 // The status surface of a waiting row whose reply is taking over. The reply's bubble grows out of it
 // (ChatBubble): the words and their colour are read on the JS side, the place on the UI runtime,
-// across the page and down the list's content.
-export type ReplyPill = { key: string; label: string; color: ColorValue; taken: boolean };
+// across the page and down the list's content. Both are named by the chat, the speaker and the task
+// the row stood for (reply-pill), so neither is ever read as another task's.
+export type ReplyPill = PillOffer & { label: string; color: ColorValue };
 export type ReplyPills = {
   entries: Map<string, ReplyPill>;
-  rects: SharedValue<Record<string, MorphRect>>;
+  slots: SharedValue<PillSlots>;
   // The key of the row of a reply that names no speaker: the chat's own.
   ownKey: string;
+  room: string;
+  // The next number for a task. A row with no turn id has only this to tell its tasks apart.
+  issue: () => number;
 };
 export const ReplyPillsContext = createContext<ReplyPills | null>(null);
+// How long a surface outlives the row that offered it: its reply reads the place a few frames after
+// it mounts, which can be after the row is let go.
+const PILL_KEEP_MS = CHAT_MOTION.replyMorph;
 
-export function useReplyPills(ownKey: string): ReplyPills {
-  const rects = useSharedValue<Record<string, MorphRect>>({});
-  const [entries] = useState(() => new Map<string, ReplyPill>());
-  return useMemo(() => ({ entries, rects, ownKey }), [entries, rects, ownKey]);
+export function useReplyPills(ownKey: string, room: string): ReplyPills {
+  const slots = useSharedValue<PillSlots>({});
+  const [issue] = useState(() => {
+    let issued = 0;
+    return () => {
+      issued += 1;
+      return issued;
+    };
+  });
+  // The list outlives its chat. Another chat starts with no offers; the places left on the UI runtime
+  // are named by the chat they were measured in, and go when their rows do.
+  const offers = useMemo(() => ({ room, entries: new Map<string, ReplyPill>() }), [room]);
+  return useMemo(() => ({ ...offers, slots, ownKey, issue }), [offers, slots, ownKey, issue]);
 }
 
 // The status surface a reply takes over from: its own speaker's row, leaving now and not yet taken.
-// Another agent's row is never a reply's to take.
-export function replyPillFor(pills: ReplyPills | null, speakerId: string | undefined): ReplyPill | null {
+// Another agent's row is never a reply's to take, and of several replies only the first to ask has it.
+export function replyPillFor(
+  pills: ReplyPills | null,
+  speakerId: string | undefined,
+  claimant: string,
+): ReplyPill | null {
   if (!REPLY_SURFACE_MORPH || !pills) return null;
-  const pill = pills.entries.get(speakerId ?? pills.ownKey);
-  return pill && !pill.taken ? pill : null;
+  return claimPill(pills.entries, speakerId ?? pills.ownKey, claimant, Date.now());
 }
 
 const PILL = {
@@ -126,35 +159,74 @@ export function ChatActivityRow({
   const pills = useContext(ReplyPillsContext);
   const list = useContext(ComposerEdgeContext)?.list;
   const pillRef = useAnimatedRef<ViewInstance>();
-  const rects = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.rects : undefined;
-  const entries = rects ? pills?.entries : undefined;
+  const slots = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.slots : undefined;
+  const entries = slots ? pills?.entries : undefined;
+  // The task this row stands for now. Its surface's place and its offer carry the task's name.
+  const issue = pills?.issue;
+  const [task, setTask] = useState(() => (issue ? pillTask(null, turnId, leaving, issue) : null));
+  const current = issue ? pillTask(task, turnId, leaving, issue) : null;
+  if (current !== task) setTask(current);
+  const token = pills && current ? pillToken(pills.room, key, current.serial) : undefined;
   const place = useCallback(() => {
-    if (!rects || !list) return;
+    if (!slots || !list || !token) return;
     scheduleOnUI(() => {
       "worklet";
       const measured = measure(pillRef);
       const placed = measured && measured.width > 0 ? placeInList(list, measured) : null;
       if (!measured || !placed) return;
       const rect = { x: measured.pageX, y: placed.contentY, width: measured.width, height: measured.height };
-      rects.modify((all) => {
+      slots.modify((all) => {
         "worklet";
-        all[key] = rect;
-        return all;
+        return storePillRect(all, key, token, rect);
       });
     });
-  }, [rects, list, pillRef, key]);
+  }, [slots, list, pillRef, key, token]);
+  // A task's slot opens empty before its surface is placed, so a surface that can't be measured
+  // leaves its reply nothing to grow from, not the place of the task before.
+  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useLayoutEffect(() => {
+    if (!slots || !token) return;
+    if (closing.current) clearTimeout(closing.current);
+    scheduleOnUI(() => {
+      "worklet";
+      slots.modify((all) => {
+        "worklet";
+        return openPillSlot(all, key, token);
+      });
+    });
+    // The place stays a moment on the UI runtime: the reply may read it a frame after this row is
+    // let go. Then it goes, if the reply hasn't taken it by then.
+    return () => {
+      closing.current = setTimeout(() => {
+        scheduleOnUI(() => {
+          "worklet";
+          slots.modify((all) => {
+            "worklet";
+            return closePillSlot(all, key, token);
+          });
+        });
+      }, PILL_KEEP_MS);
+    };
+  }, [slots, key, token]);
   // The reply that takes over is still folded when the row starts to leave: the surface is placed
   // now, before that reply unfolds and pushes the row down.
   useLayoutEffect(() => {
-    if (!entries || !leaving) return;
-    entries.set(key, { key, label, color: foreground, taken: false });
+    if (!entries || !leaving || !token) return;
+    const pill = offerPill(entries, {
+      key,
+      token,
+      label,
+      color: foreground,
+      taken: false,
+      claimant: null,
+      until: null,
+    });
     place();
-    // The place stays on the UI runtime: the reply may read it a frame after this row is let go, and
-    // the next wait of this agent places its surface again.
     return () => {
-      entries.delete(key);
+      retirePill(pill, Date.now(), PILL_KEEP_MS);
+      setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, label, foreground, place]);
+  }, [entries, leaving, key, token, label, foreground, place]);
   return (
     <Animated.View entering={reducedMotion ? REDUCED_FADE_IN : ACTIVITY_IN}>
       <Pressable

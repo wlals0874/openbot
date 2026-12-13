@@ -26,6 +26,32 @@ import { runOnUISync, scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { diag } from "@/shared/lib/diag-log";
 import { CHAT_SCALE, CHAT_SPRING, SEND_FILL_MS, SEND_SHARPEN_MS, SEND_SOFT_OPACITY } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
+import {
+  BUBBLE_PADDING_X,
+  BUBBLE_PADDING_Y,
+  bubbleWordsOpacity,
+  closeFlight,
+  composerFrame,
+  composerWordsOpacity,
+  composerWrap,
+  flightBox,
+  flightGap,
+  flightLanded,
+  flightOpen,
+  flightsOutside,
+  type GhostFrame,
+  type GhostLines,
+  NO_FLIGHTS,
+  type OpenFlight,
+  openFlight,
+  revealedWith,
+  SEND_WORDS,
+  sendGhostHidden,
+  sendWordsShift,
+  sendWordsStep,
+  WRAP_DIFFERS,
+  WRAP_SAME,
+} from "../model/send-ghost-policy";
 import { type ListFrame, placeInList } from "./list-frame";
 
 // A sent message leaves the composer as a ghost of its own text: the text block takes the bubble
@@ -35,14 +61,10 @@ import { type ListFrame, placeInList } from "./list-frame";
 const GHOST_TIMEOUT_MS = 1000;
 // A ghost that can't find its row by then gives way to the row at once.
 const GHOST_FIND_MS = 150;
-const LANDING_TOLERANCE = 0.5;
-const LANDED_PROGRESS = 0.999;
 // A ghost waits this many frames for the list push, so both start on the same frame.
 const PUSH_WAIT_FRAMES = 4;
 // A move of the row inside the list this late in the flight is taken as it comes.
 const ABSORB_REST = 0.02;
-const BUBBLE_PADDING_X = 16;
-const BUBBLE_PADDING_Y = 12;
 const MAX_REVEALED = 24;
 const SHARPEN = Easing.out(Easing.cubic);
 // A photo sent on its own flies from its composer tile into its frame in the row, on the same curve.
@@ -53,25 +75,11 @@ const PHOTO_RADIUS = 18;
 // The text keeps its own size and strength through the flight: only the surface behind it starts faint
 // and short. Off, the whole ghost does, text included.
 const SEND_TEXT_STEADY = true;
-// The bubble holds the composer's lines when its row is as tall and as wide as they are, this closely.
-const SAME_WRAP_SLACK = 2;
 const CAPTURE_FRESH_MS = 500;
-const WRAP_UNKNOWN = 0;
-const WRAP_SAME = 1;
-const WRAP_DIFFERS = 2;
 
-type GhostFrame = { x: number; y: number; width: number; height: number };
 type WindowFrame = { pageX: number; pageY: number; width: number; height: number };
 
-export type GhostText = {
-  text: string;
-  lines: number;
-  visibleLines: number;
-  textWidth: number;
-  lineHeight: number;
-  textTop: number;
-  color: ColorValue;
-};
+export type GhostText = GhostLines & { color: ColorValue };
 
 type GhostOrigin = { frame: GhostFrame; fieldWidth: number; scroll: number };
 
@@ -81,6 +89,7 @@ type GhostBubble = { id: string; children: ReactNode };
 
 type Flight = {
   id: string;
+  serial: number;
   text: GhostText | null;
   image: string | null;
   origin: GhostOrigin;
@@ -91,12 +100,16 @@ type Flight = {
 
 const NO_FILL: GhostFill = { className: "bg-control/60", style: undefined };
 
-function logLanding(wraps: number, ms: number, found: boolean) {
-  diag("chat.ghost.land", {
-    wrap: wraps === WRAP_SAME ? "same" : wraps === WRAP_DIFFERS ? "differs" : "unknown",
-    ms,
-    found,
-  });
+function wrapName(wraps: number) {
+  return wraps === WRAP_SAME ? "same" : wraps === WRAP_DIFFERS ? "differs" : "unknown";
+}
+
+function logLanding(wraps: number, swapped: boolean, ms: number, found: boolean) {
+  diag("chat.ghost.land", { wrap: wrapName(wraps), swapped, ms, found });
+}
+
+function logSwap(wraps: number, percent: number, widthLeft: number, ms: number) {
+  diag("chat.ghost.swap", { wrap: wrapName(wraps), percent, widthLeft, ms });
 }
 
 function frameInRoot(frame: WindowFrame, root: WindowFrame): GhostFrame {
@@ -104,7 +117,12 @@ function frameInRoot(frame: WindowFrame, root: WindowFrame): GhostFrame {
   return { x: frame.pageX - root.pageX, y: frame.pageY - root.pageY, width: frame.width, height: frame.height };
 }
 
-export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<ViewInstance>, list: ListFrame) {
+export function useSendGhost(
+  moving: SharedValue<boolean>,
+  cardRef: AnimatedRef<ViewInstance>,
+  list: ListFrame,
+  room: string,
+) {
   const rootRef = useAnimatedRef<ViewInstance>();
   const fieldRef = useAnimatedRef<ViewInstance>();
   const tileRef = useAnimatedRef<ViewInstance>();
@@ -123,7 +141,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   const slot2 = useAnimatedRef<ViewInstance>();
   const slot3 = useAnimatedRef<ViewInstance>();
   const slots = useMemo(() => [slot0, slot1, slot2, slot3], [slot0, slot1, slot2, slot3]);
-  const slotOf = useRef(new Map<string, number>());
+  const book = useRef(NO_FLIGHTS);
   // The composer's caret stays hidden while a ghost is still over the composer: the field shrinks
   // under it, and a caret riding down the shrinking lines would show through the ghost.
   const overComposer = useRef(new Set<string>());
@@ -139,35 +157,63 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       scheduleOnUI(() => {
         "worklet";
         const shown = revealed.get();
-        if (!shown.includes(id)) revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
+        const next = revealedWith(shown, [id], MAX_REVEALED);
+        if (next !== shown) revealed.set(next);
       });
     },
     [revealed],
   );
 
-  const finish = useCallback(
-    (id: string) => {
-      const timer = timers.current.get(id);
-      if (timer !== undefined) clearTimeout(timer);
-      timers.current.delete(id);
-      slotOf.current.delete(id);
-      leaveComposer(id);
-      reveal(id);
-      setFlights((current) =>
-        current.some((flight) => flight.id === id) ? current.filter((f) => f.id !== id) : current,
-      );
+  // Takes down the flights that are still the ones open. A timer or a landing left by an earlier flight
+  // finds its serial gone and closes nothing, so it can't end a later send.
+  const close = useCallback(
+    (done: readonly Pick<OpenFlight, "id" | "serial">[]) => {
+      const gone: string[] = [];
+      for (const { id, serial } of done) {
+        const next = closeFlight(book.current, id, serial);
+        if (next === book.current) continue;
+        book.current = next;
+        const timer = timers.current.get(id);
+        if (timer !== undefined) clearTimeout(timer);
+        timers.current.delete(id);
+        leaveComposer(id);
+        gone.push(id);
+      }
+      if (gone.length) setFlights((current) => current.filter((flight) => !gone.includes(flight.id)));
     },
-    [leaveComposer, reveal],
+    [leaveComposer],
   );
+
+  // Gives these sends to their rows. The row and its ghost both read `revealed`, so one shows and the
+  // other goes in the same frame. The flights close after that, so a row that is not there yet, or is
+  // off screen, is not left hidden when it comes.
+  const handOver = useCallback(
+    (done: readonly OpenFlight[]) => {
+      if (!done.length) return;
+      const ids = done.map((flight) => flight.id);
+      scheduleOnUI(() => {
+        "worklet";
+        const shown = revealed.get();
+        const next = revealedWith(shown, ids, MAX_REVEALED);
+        if (next !== shown) revealed.set(next);
+        scheduleOnRN(close, done);
+      });
+    },
+    [close, revealed],
+  );
+
+  // Called when the ghost has landed: its row already shows.
+  const finish = useCallback((id: string, serial: number) => close([{ id, serial }]), [close]);
 
   // A photo's flight stays over its row while it hands over.
   const finishAfter = useCallback(
-    (id: string, delay: number) => {
+    (id: string, serial: number, delay: number) => {
+      if (!flightOpen(book.current, id, serial)) return;
       const timer = timers.current.get(id);
       if (timer !== undefined) clearTimeout(timer);
       timers.current.set(
         id,
-        setTimeout(() => finish(id), delay),
+        setTimeout(() => finish(id, serial), delay),
       );
     },
     [finish],
@@ -179,22 +225,20 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     (text: GhostText) => {
       // Text taller than the composer shows leaves from the part the composer shows: the ghost starts as
       // that window and opens to the whole bubble, its lines sliding to where the bubble holds them.
-      const { textTop, textWidth, visibleLines, lineHeight } = text;
+      const shown = {
+        visibleLines: text.visibleLines,
+        textWidth: text.textWidth,
+        lineHeight: text.lineHeight,
+        textTop: text.textTop,
+      };
       const origin = runOnUISync(() => {
         "worklet";
         const root = measure(rootRef);
         const field = measure(fieldRef);
         const card = measure(cardRef);
         if (!root || !field || !card || field.width <= 0) return null;
-        const at = frameInRoot(field, root);
-        const x = at.x - BUBBLE_PADDING_X;
         return {
-          frame: {
-            x,
-            y: at.y + textTop - BUBBLE_PADDING_Y,
-            width: Math.max(textWidth + BUBBLE_PADDING_X * 2, frameInRoot(card, root).x + card.width - x),
-            height: visibleLines * lineHeight + BUBBLE_PADDING_Y * 2,
-          },
+          frame: composerFrame(frameInRoot(field, root), frameInRoot(card, root).x + card.width, shown),
           fieldWidth: field.width,
           scroll: inputScroll.get(),
         };
@@ -202,7 +246,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       captured.current = origin ? { text, image: null, origin, at: Date.now() } : null;
       diag("chat.ghost.capture", {
         lines: text.lines,
-        shown: visibleLines,
+        shown: shown.visibleLines,
         scroll: origin ? Math.round(origin.scroll) : null,
         measured: origin !== null,
       });
@@ -235,18 +279,22 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       const held = captured.current;
       const sent = held && Date.now() - held.at <= CAPTURE_FRESH_MS ? held : null;
       captured.current = null;
-      const taken = new Set(slotOf.current.values());
-      const slot = slots.findIndex((_ref, index) => !taken.has(index));
-      const targetRef = slots[slot];
-      if (!sent || !targetRef) {
+      const opened = openFlight(book.current, id, room, slots.length);
+      const taken = sent ? opened.flight : null;
+      const targetRef = taken ? slots[taken.slot] : undefined;
+      if (!sent || !taken || !targetRef) {
         reveal(id);
         return;
       }
-      slotOf.current.set(id, slot);
+      book.current = opened.book;
+      // A send that flies again under its id leaves the timer of its earlier flight behind.
+      const stale = timers.current.get(id);
+      if (stale !== undefined) clearTimeout(stale);
       overComposer.current.add(id);
       setCaretHidden(true);
       const flight: Flight = {
         id,
+        serial: taken.serial,
         text: sent.text,
         image: sent.image,
         origin: sent.origin,
@@ -257,10 +305,10 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       setFlights((current) => [...current.filter((f) => f.id !== id), flight]);
       timers.current.set(
         id,
-        setTimeout(() => finish(id), GHOST_TIMEOUT_MS),
+        setTimeout(() => handOver([taken]), GHOST_TIMEOUT_MS),
       );
     },
-    [finish, reveal, slots],
+    [handOver, reveal, room, slots],
   );
 
   // The row hands over what it shows, so the ghost can take on the bubble's own lines.
@@ -274,8 +322,8 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
 
   const targetFor = useCallback(
     (id: string) => {
-      const slot = slotOf.current.get(id);
-      return slot === undefined ? undefined : slots[slot];
+      const open = book.current.open.find((flight) => flight.id === id);
+      return open ? slots[open.slot] : undefined;
     },
     [slots],
   );
@@ -285,9 +333,14 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     fill.current = next;
   }, []);
 
-  const cancelAll = useCallback(() => {
-    for (const id of timers.current.keys()) finish(id);
-  }, [finish]);
+  // A touch on the list, or the chat leaving the screen: each ghost in the air gives way to its own row.
+  // A send that starts afterwards flies as usual.
+  const handOff = useCallback(() => handOver(book.current.open), [handOver]);
+
+  // A ghost has no row to land on once the list shows another room.
+  useLayoutEffect(() => {
+    handOver(flightsOutside(book.current, room));
+  }, [handOver, room]);
 
   useEffect(() => {
     const pending = timers.current;
@@ -299,8 +352,8 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
 
   const ids = useMemo(() => flights.map((flight) => flight.id), [flights]);
   const context = useMemo(
-    () => ({ ids, revealed, register, targetFor, setFill }),
-    [ids, revealed, register, targetFor, setFill],
+    () => ({ ids, revealed, register, targetFor, setFill, handOff }),
+    [ids, revealed, register, targetFor, setFill, handOff],
   );
   return {
     rootRef,
@@ -319,7 +372,7 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
     finish,
     finishAfter,
     leaveComposer,
-    cancelAll,
+    cancelAll: handOff,
     context,
   };
 }
@@ -339,7 +392,7 @@ export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
       style={[StyleSheet.absoluteFill, { zIndex: 20 }]}
     >
       {ghost.flights.map((flight) => (
-        <FlyingGhost key={flight.id} ghost={ghost} flight={flight} />
+        <FlyingGhost key={flight.serial} ghost={ghost} flight={flight} />
       ))}
     </Animated.View>
   );
@@ -347,7 +400,7 @@ export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
 
 function FlyingGhost({
   ghost: { rootRef, cardRef, list, revealed, moving, finish, finishAfter, leaveComposer },
-  flight: { id, text, image, origin, fill, targetRef, bubble },
+  flight: { id, serial, text, image, origin, fill, targetRef, bubble },
 }: {
   ghost: SendGhost;
   flight: Flight;
@@ -365,32 +418,46 @@ function FlyingGhost({
   const landed = useSharedValue(false);
   const left = useSharedValue(false);
   const hasBubble = useSharedValue(false);
-  const sinceBubble = useSharedValue(0);
-  // Whether the bubble wraps the text as the composer did, known once the row is measured.
-  const wrap = useSharedValue(WRAP_UNKNOWN);
-  const wrappedHeight = text ? text.lines * text.lineHeight + BUBBLE_PADDING_Y * 2 : 0;
-  const wrappedWidth = text ? text.textWidth + BUBBLE_PADDING_X * 2 : 0;
+  // Which copy of the words shows: the composer's, or the bubble's once it has taken over for good.
+  const words = useSharedValue(SEND_WORDS);
+  const composer = useMemo(() => (text ? composerWrap(text) : null), [text]);
   useLayoutEffect(() => {
     if (bubble) hasBubble.set(true);
   }, [bubble, hasBubble]);
   useFrameCallback(({ timeSincePreviousFrame }) => {
     "worklet";
-    if (landed.get()) return;
+    // A row that already shows, after a touch or the timeout, has taken this ghost's place.
+    if (landed.get() || sendGhostHidden(revealed.get(), id)) return;
     const step = Math.min(timeSincePreviousFrame ?? 16, 17);
     elapsed.set(elapsed.get() < 0 ? 0 : elapsed.get() + step);
-    if (hasBubble.get() && wrap.get() === WRAP_SAME) sinceBubble.set(sinceBubble.get() + step);
     const root = measure(rootRef);
     const target = measure(targetRef);
     const place = root && target && target.width > 0 && target.height > 0 ? placeInList(list, target) : null;
+    const closing = gap.get();
+    if (composer) {
+      const said = words.get();
+      const size = target && place ? { width: target.width, height: target.height } : null;
+      const flown = closing ? progress.get() : 0;
+      const widthLeft = closing ? closing.width * (1 - flown) : size ? origin.frame.width - size.width : 0;
+      const next = sendWordsStep(said, composer, {
+        row: size,
+        ready: hasBubble.get(),
+        fade: step / SEND_SHARPEN_MS,
+        progress: flown,
+        widthLeft,
+      });
+      if (next !== said) words.set(next);
+      if (next.swapped && !said.swapped)
+        scheduleOnRN(logSwap, next.wrap, Math.round(flown * 100), Math.round(widthLeft), Math.round(elapsed.get()));
+    }
     if (!root || !target || !place) {
       // A row drawn some other way never takes the ghost's ref. It shows at once instead of under a
       // ghost that stands still over the composer.
       if (!gap.get() && elapsed.get() >= GHOST_FIND_MS) {
         landed.set(true);
-        const shown = revealed.get();
-        revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
-        scheduleOnRN(finish, id);
-        scheduleOnRN(logLanding, wrap.get(), Math.round(elapsed.get()), false);
+        revealed.set(revealedWith(revealed.get(), [id], MAX_REVEALED));
+        scheduleOnRN(finish, id, serial);
+        scheduleOnRN(logLanding, words.get().wrap, words.get().swapped, Math.round(elapsed.get()), false);
       }
       return;
     }
@@ -400,26 +467,14 @@ function FlyingGhost({
       width: target.width,
       height: target.height,
     };
-    if (wrap.get() === WRAP_UNKNOWN)
-      wrap.set(
-        Math.abs(now.height - wrappedHeight) <= SAME_WRAP_SLACK && Math.abs(now.width - wrappedWidth) <= SAME_WRAP_SLACK
-          ? WRAP_SAME
-          : WRAP_DIFFERS,
-      );
     const inList = { x: now.x, y: place.contentY, width: now.width, height: now.height };
     const was = placed.get();
     placed.set(inList);
     row.set(now);
-    const closing = gap.get();
     if (!closing) {
       waited.set(waited.get() + 1);
       if (!moving.get() && waited.get() < PUSH_WAIT_FRAMES) return;
-      gap.set({
-        x: origin.frame.x - now.x,
-        y: origin.frame.y - now.y,
-        width: origin.frame.width - now.width,
-        height: origin.frame.height - now.height,
-      });
+      gap.set(flightGap(origin.frame, now));
       startedAt.set(elapsed.get());
       progress.set(withChatSpring(1, CHAT_SPRING.push));
       return;
@@ -438,27 +493,18 @@ function FlyingGhost({
     }
     if (!left.get()) {
       const card = measure(cardRef);
-      const box = ghostBox(now, gap.get() ?? closing, p);
+      const box = flightBox(now, gap.get() ?? closing, p);
       if (card && box.y + box.height <= card.pageY - root.pageY) {
         left.set(true);
         scheduleOnRN(leaveComposer, id);
       }
     }
-    if (p < LANDED_PROGRESS) return;
-    const box = ghostBox(now, gap.get() ?? closing, p);
-    const off = Math.max(
-      Math.abs(box.x - now.x),
-      Math.abs(box.y - now.y),
-      Math.abs(box.width - now.width),
-      Math.abs(box.height - now.height),
-    );
-    if (off > LANDING_TOLERANCE) return;
+    if (!flightLanded(flightBox(now, gap.get() ?? closing, p), now, p)) return;
     landed.set(true);
-    const shown = revealed.get();
-    revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
-    scheduleOnRN(logLanding, wrap.get(), Math.round(elapsed.get()), true);
-    if (image) scheduleOnRN(finishAfter, id, SEND_SHARPEN_MS);
-    else scheduleOnRN(finish, id);
+    revealed.set(revealedWith(revealed.get(), [id], MAX_REVEALED));
+    scheduleOnRN(logLanding, words.get().wrap, words.get().swapped, Math.round(elapsed.get()), true);
+    if (image) scheduleOnRN(finishAfter, id, serial, SEND_SHARPEN_MS);
+    else scheduleOnRN(finish, id, serial);
   });
   // A tall ghost squashes by no more than a one-line one does. A photo keeps its shape.
   const squashFrom = text
@@ -467,9 +513,11 @@ function FlyingGhost({
   const photoStyle = useAnimatedStyle(() => {
     const closing = gap.get();
     const now = row.get();
-    const box = closing && now ? ghostBox(now, closing, progress.get()) : origin.frame;
+    const box = closing && now ? flightBox(now, closing, progress.get()) : origin.frame;
+    // A landed photo crossfades into its row. One that gave way to its row in the air goes at once.
+    const gone = !landed.get() && sendGhostHidden(revealed.get(), id);
     return {
-      opacity: landed.get() ? withTiming(0, { duration: SEND_SHARPEN_MS, easing: SHARPEN }) : 1,
+      opacity: landed.get() ? withTiming(0, { duration: SEND_SHARPEN_MS, easing: SHARPEN }) : gone ? 0 : 1,
       left: box.x,
       top: box.y,
       width: box.width,
@@ -478,10 +526,11 @@ function FlyingGhost({
     };
   });
   const frameStyle = useAnimatedStyle(() => {
-    if (landed.get()) return { opacity: 0 };
+    // The ghost is on screen exactly while its row is hidden: both read the same list.
+    if (sendGhostHidden(revealed.get(), id)) return { opacity: 0 };
     const closing = gap.get();
     const now = row.get();
-    const box = closing && now ? ghostBox(now, closing, progress.get()) : origin.frame;
+    const box = closing && now ? flightBox(now, closing, progress.get()) : origin.frame;
     const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
     const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
     return {
@@ -508,27 +557,20 @@ function FlyingGhost({
     const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
     return { opacity: filled * (SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft) };
   });
-  // Text that wraps the same in the bubble crossfades in place, however many lines it has. Text that
-  // wraps differently would show two layouts at once, so the bubble's lines replace the composer's in
-  // one frame. Lines the composer had scrolled slide to their place in the bubble as it opens, and both
-  // copies slide together.
-  const composerTextStyle = useAnimatedStyle(() => {
-    const wraps = wrap.get();
-    return {
-      opacity:
-        wraps === WRAP_DIFFERS ? (hasBubble.get() ? 0 : 1) : 1 - Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
-      width: origin.fieldWidth,
-      transform: [{ translateY: -origin.scroll * (1 - Math.min(1, Math.max(0, progress.get()))) }],
-    };
-  });
-  const bubbleTextStyle = useAnimatedStyle(() => {
-    const wraps = wrap.get();
-    return {
-      opacity: wraps === WRAP_DIFFERS ? 1 : wraps === WRAP_SAME ? Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS) : 0,
-      width: row.get()?.width ?? origin.frame.width,
-      transform: [{ translateY: -origin.scroll * (1 - Math.min(1, Math.max(0, progress.get()))) }],
-    };
-  });
+  // Text the bubble surely wraps the same crossfades in place, however many lines it has. Any other
+  // would show two layouts at once, so the bubble's lines replace the composer's in one frame, late in the
+  // flight and only once. Lines the composer had scrolled slide to their place in the bubble as it opens,
+  // and both copies slide together.
+  const composerTextStyle = useAnimatedStyle(() => ({
+    opacity: composerWordsOpacity(words.get()),
+    width: origin.fieldWidth,
+    transform: [{ translateY: sendWordsShift(origin.scroll, progress.get()) }],
+  }));
+  const bubbleTextStyle = useAnimatedStyle(() => ({
+    opacity: bubbleWordsOpacity(words.get()),
+    width: row.get()?.width ?? origin.frame.width,
+    transform: [{ translateY: sendWordsShift(origin.scroll, progress.get()) }],
+  }));
   if (image)
     return (
       <Animated.View style={[{ position: "absolute", borderCurve: "continuous", overflow: "hidden" }, photoStyle]}>
@@ -557,15 +599,4 @@ function FlyingGhost({
       </Animated.View>
     </Animated.View>
   );
-}
-
-function ghostBox(now: GhostFrame, gap: GhostFrame, p: number): GhostFrame {
-  "worklet";
-  const rest = 1 - p;
-  return {
-    x: now.x + gap.x * rest,
-    y: now.y + gap.y * rest,
-    width: now.width + gap.width * rest,
-    height: now.height + gap.height * rest,
-  };
 }

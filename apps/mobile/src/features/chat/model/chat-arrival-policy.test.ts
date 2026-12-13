@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { arrivalDelay, arrivalDestination, latestButtonVisible } from "./chat-arrival-policy";
+import {
+  arrivalDelay,
+  arrivalDestination,
+  arrivalStop,
+  END_SLACK,
+  endDistance,
+  endNotice,
+  endNoticeStands,
+  latestButtonShown,
+  latestButtonVisible,
+  readingCandidates,
+  stopHolds,
+} from "./chat-arrival-policy";
 import { chatContentIsVisible } from "./chat-layout";
 import {
   createMotionQueue,
@@ -62,6 +74,81 @@ describe("chat motion", () => {
     const field = typedComposerField(composerField("", "", false), "한");
     expect(syncComposerField(field, "한", "", false).typed).toBe("한");
     expect(composerFieldParts(syncComposerField(field, "", "", false))).toEqual(["", ""]);
+  });
+});
+
+describe("first line stop", () => {
+  const header = 140;
+  const gap = 12;
+  const viewport = 700;
+  const obstruction = 90;
+  // LATEST_SHOW_DISTANCE and LATEST_HIDE_DISTANCE: their module loads the animation library.
+  const show = 100;
+  const hide = 24;
+  // A reply whose first row is laid out at 652 arrives while the list rests at 0. end is the offset
+  // of the end once it is in. What comes back is where the list rests and what the screen shows.
+  function arrive(end: number) {
+    const stop = arrivalStop(end, [652], header, gap, 0);
+    const request: MotionRequest =
+      stop === null ? { owner: "arrival", push: true } : { owner: "anchor", push: true, offset: stop };
+    const scroll = motionTarget(request, end, 0) ?? 0;
+    const distance = endDistance(end + viewport - obstruction, viewport, scroll, obstruction);
+    const stopped = stopHolds(stop !== null, false);
+    const atBottom = endNoticeStands(endNotice(distance, END_SLACK, stopped), stopped);
+    // An end that stands lifts the stop, and the button reads the distance the ordinary way again.
+    const far = latestButtonVisible(distance, false, show, hide, stopped && !atBottom);
+    return { scroll, distance, shown: latestButtonShown(false, atBottom, far) };
+  }
+
+  it.each([
+    [500, 0, false],
+    [501, 1, true],
+    [505, 5, true],
+    [548, 48, true],
+    [549, 49, true],
+    [601, 101, true],
+  ])("rests at 500 with the end at %i, %i short of it, and shows the button: %s", (end, distance, shown) => {
+    expect(arrive(end)).toEqual({ scroll: 500, distance, shown });
+  });
+
+  it("keeps the ordinary slack and thresholds for a list that isn't stopped", () => {
+    expect(END_SLACK).toBe(48);
+    expect([48, 49].map((distance) => endNotice(distance, END_SLACK, false))).toEqual(["end", "away"]);
+    expect(endNoticeStands("end", false)).toBe(true);
+    expect(endNoticeStands("away", false)).toBe(false);
+    expect([100, 101].map((distance) => latestButtonVisible(distance, false, show, hide))).toEqual([false, true]);
+    expect([25, 24].map((distance) => latestButtonVisible(distance, true, show, hide))).toEqual([true, false]);
+    // A drag that brings the list near the end makes it follow again: the stop no longer holds.
+    expect(stopHolds(true, true)).toBe(false);
+    expect(stopHolds(true, false)).toBe(true);
+    expect(stopHolds(false, false)).toBe(false);
+    expect(latestButtonShown(true, true, false)).toBe(true);
+  });
+
+  it("does not let an end read before the stop lift it", () => {
+    const early = endNotice(30, END_SLACK, false);
+    expect(early).toBe("end");
+    expect(endNoticeStands(early, true)).toBe(false);
+    expect(endNotice(30, END_SLACK, true)).toBe("away");
+    const real = endNotice(0, END_SLACK, true);
+    expect(real).toBe("stopEnd");
+    expect(endNoticeStands(real, true)).toBe(true);
+    // The latest button lifted the stop before the notice came: the end still counts.
+    expect(endNoticeStands(real, false)).toBe(true);
+    expect(endNoticeStands("away", true)).toBe(false);
+  });
+
+  it("does not stop again for a reply the person left by going to the latest", () => {
+    const guard = ["line", "reply"];
+    expect(readingCandidates(guard, [])).toEqual(guard);
+    expect(readingCandidates(guard, guard)).toEqual([]);
+    // The New line goes once it is read, and the same reply keeps growing.
+    expect(readingCandidates(["reply"], guard)).toEqual([]);
+    expect(readingCandidates(["reply", "next"], guard)).toEqual(["next"]);
+    expect(arrivalStop(900, [], header, gap, 520)).toBeNull();
+    // A stop never takes the list back up to a first line it has passed or is passing.
+    expect(arrivalStop(900, [652], header, gap, 505)).toBe(505);
+    expect(arrivalStop(900, [652], header, gap, 548)).toBeNull();
   });
 });
 

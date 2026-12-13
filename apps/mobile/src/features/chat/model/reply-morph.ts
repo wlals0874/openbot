@@ -14,6 +14,12 @@ const MORPH_REACH_Y = 40;
 export type MorphRect = { x: number; y: number; width: number; height: number };
 // How far each edge of the surface starts inside the bubble. Negative: the pill reaches past it.
 export type MorphInsets = { left: number; top: number; right: number; bottom: number };
+export type MorphSize = { width: number; height: number };
+// Where the pill sits in its reply's bubble, and the bubble's size when that was measured.
+export type MorphStart = MorphInsets & MorphSize;
+// The surface at one progress: its insets from the bubble's edges and its corner.
+export type MorphShape = MorphInsets & { radius: number };
+export type MorphShift = { x: number; y: number };
 
 function clamp01(value: number): number {
   "worklet";
@@ -33,11 +39,12 @@ export function morphGrowth(progress: number): number {
 }
 
 // The reply's words wait for the surface to cover their first line, then fade in over what is left
-// before the handover.
-export function morphTextOpacity(progress: number, insets: MorphInsets, firstLine: number): number {
+// before the handover. With the bubble's height, the surface's lower edge has to clear that line too.
+export function morphTextOpacity(progress: number, insets: MorphInsets, firstLine: number, height = 0): number {
   "worklet";
   const lead = Math.max(0, insets.top, insets.left);
-  const room = lead <= 0 ? 0 : clamp01(1 - firstLine / (2 * lead));
+  const under = height > 0 && insets.bottom > 0 ? clamp01(1 - (height - firstLine) / insets.bottom) : 0;
+  const room = Math.max(lead <= 0 ? 0 : clamp01(1 - firstLine / (2 * lead)), under);
   const from = MORPH_GROW_START + (MORPH_GROW_END - MORPH_GROW_START) * (1 - (1 - room) ** (1 / 3));
   return clamp01((progress - from) / (MORPH_TEXT_END - from));
 }
@@ -64,6 +71,117 @@ export function morphRadius(pillRadius: number, bubbleRadius: number, growth: nu
   "worklet";
   const g = clamp01(growth);
   return Math.max(0, Math.min(pillRadius + (bubbleRadius - pillRadius) * g, height / 2));
+}
+
+// Without a pill that can be placed against the bubble there is nothing to grow from.
+export function morphFrom(pill: MorphRect | null, bubble: MorphRect | null): MorphStart | null {
+  "worklet";
+  const insets = pill && bubble ? morphInsets(pill, bubble) : null;
+  return insets && bubble ? { ...insets, width: bubble.width, height: bubble.height } : null;
+}
+
+// A reply that can't grow out of its pill only fades in, on the short clock.
+export function morphDuration(start: MorphStart | null, morphMs: number, fadeMs: number): number {
+  "worklet";
+  return start ? morphMs : fadeMs;
+}
+
+// A reply can get more words while its surface grows. The pill keeps its place and its size, so the
+// room the bubble gained lies past its far edges.
+export function morphInsetsNow(start: MorphStart, now: MorphSize): MorphInsets {
+  "worklet";
+  return {
+    left: start.left,
+    top: start.top,
+    right: start.right + now.width - start.width,
+    bottom: start.bottom + now.height - start.height,
+  };
+}
+
+// Where the surface is at one progress and how round. The backdrop is drawn from this and the reply's
+// words are clipped by it, so the two can't come apart.
+export function morphShape(
+  start: MorphStart,
+  now: MorphSize,
+  progress: number,
+  pillRadius: number,
+  bubbleRadius: number,
+): MorphShape {
+  "worklet";
+  const growth = morphGrowth(progress);
+  const frame = morphFrame(morphInsetsNow(start, now), growth);
+  return { ...frame, radius: morphRadius(pillRadius, bubbleRadius, growth, now.height - frame.top - frame.bottom) };
+}
+
+function inBubble(inset: number, scale: number): number {
+  "worklet";
+  const inside = Math.max(0, inset);
+  return scale > 0 ? Math.round(inside * scale) / scale : inside;
+}
+
+// The part of the surface that lies in the bubble. The words never leave the bubble, so the edge of a
+// pill that reaches past it clips nothing. With the screen's scale the edges land on whole pixels, as
+// the layout puts the backdrop's.
+export function morphClip(shape: MorphShape, scale = 0): MorphShape {
+  "worklet";
+  return {
+    left: inBubble(shape.left, scale),
+    top: inBubble(shape.top, scale),
+    right: inBubble(shape.right, scale),
+    bottom: inBubble(shape.bottom, scale),
+    radius: shape.radius,
+  };
+}
+
+// What the reply's words are clipped to at one progress. The words keep their final width and lines
+// and show only where the surface is. From the handover on, and for a reply that only fades in,
+// nothing is held back: the surface is the bubble by then, which clips its own words.
+export function morphWordsClip(
+  start: MorphStart | null,
+  now: MorphSize,
+  progress: number,
+  pillRadius: number,
+  bubbleRadius: number,
+  scale = 0,
+): MorphShape {
+  "worklet";
+  if (!start || progress >= MORPH_TEXT_END) return { left: 0, top: 0, right: 0, bottom: 0, radius: 0 };
+  return morphClip(morphShape(start, now, progress, pillRadius, bubbleRadius), scale);
+}
+
+export function morphWordsOpacity(
+  start: MorphStart | null,
+  now: MorphSize,
+  progress: number,
+  firstLine: number,
+): number {
+  "worklet";
+  if (!start) return clamp01(progress);
+  return morphTextOpacity(progress, morphInsetsNow(start, now), firstLine, now.height);
+}
+
+// The clip is drawn by four layers of the bubble's own size, one inside the other, each moved so that
+// one of its corners is a corner of the clip: top left, top right, bottom right, bottom left. Every
+// shift is from the layer before, and the last one puts the words back where the bubble laid them
+// out. Layers only move: nothing is laid out again, so no line of the words wraps differently.
+export function morphClipShifts(clip: MorphInsets): MorphShift[] {
+  "worklet";
+  const places = [
+    { x: clip.left, y: clip.top },
+    { x: 0 - clip.right, y: clip.top },
+    { x: 0 - clip.right, y: 0 - clip.bottom },
+    { x: clip.left, y: 0 - clip.bottom },
+    { x: 0, y: 0 },
+  ];
+  const shifts: MorphShift[] = [];
+  let x = 0;
+  let y = 0;
+  for (const place of places) {
+    shifts.push({ x: place.x - x, y: place.y - y });
+    x = place.x;
+    y = place.y;
+  }
+  return shifts;
 }
 
 // A status surface never narrows while its task runs: a shorter label keeps the widest width so far.

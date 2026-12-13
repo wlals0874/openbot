@@ -983,11 +983,12 @@ export function useChatMotion(
     setPinnedToLatest(false);
     scrollToLatest();
   }, [scrollToLatest]);
-  // readFromId is the row with the New line when it is in the batch: reading starts there, so that
-  // row is what reaches the top when the batch is taller than the room. Without it the list follows
-  // the end.
+  // readFromIds are where reading may start, in order: the row with the New line when it is in the
+  // batch, then the first bubble of replies that keep coming one after another. When the rows from
+  // there are taller than the room, that row reaches the top and the list stops. Without one the
+  // list follows the end.
   const followArrival = useCallback(
-    (firstNewId: string, readFromId?: string) => {
+    (firstNewId: string, readFromIds: readonly string[]) => {
       if (arrivalFrame.current !== null) return;
       const following = atLatestNow.current || growth.current || sendPinned.current;
       if (!shown.current || pending.current || !followLatest.current || !following) return;
@@ -1020,9 +1021,19 @@ export function useChatMotion(
           return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
         };
         const first = topOf(firstNewId, index);
-        const readIndex = readFromId === undefined ? undefined : state.indexByKey(readFromId);
-        const readFrom = readFromId !== undefined && readIndex !== undefined ? topOf(readFromId, readIndex) : first;
-        if (!Number.isFinite(first) || !Number.isFinite(readFrom)) return;
+        if (!Number.isFinite(first)) return;
+        // Reading starts at the first of the candidates that is still below the top of the view. One
+        // that has already gone past it was read, or followed while it grew.
+        const top = header + FOCUS_GAP;
+        let readFrom: number | undefined;
+        for (const id of readFromIds) {
+          const at = state.indexByKey(id);
+          const anchor = at === undefined ? Number.NaN : topOf(id, at);
+          if (Number.isFinite(anchor) && anchor - top > state.scroll) {
+            readFrom = anchor;
+            break;
+          }
+        }
         // Native content-size callbacks can trail measured rows by a frame. Compute
         // the batch height from those rows, not an earlier footer or estimated size.
         const m = measurements.current;
@@ -1032,21 +1043,23 @@ export function useChatMotion(
           measured && arrivedSizes.length >= 3
             ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
             : endOffset();
-        // Rows that arrive while the chat is watched keep the list on the end however tall they are,
-        // like a messenger: after a send and between sends alike. Only a batch with the New line,
-        // which arrived while away, stops where reading starts.
-        if (sendPinned.current || readFromId === undefined) {
+        // A single reply keeps the list on the end however tall it is, like a messenger.
+        if (readFrom === undefined) {
           growth.current = true;
           batchOverflow.set(false);
           moveTo(Math.max(state.scroll, endOffset()), CHAT_SPRING.push);
           return;
         }
-        const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, header + FOCUS_GAP);
+        const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, top);
         const fits = measured && end - target <= END_SLACK;
         growth.current = fits;
         // A stopped batch can hide the last row even inside the normal show threshold.
         batchOverflow.set(!fits);
-        if (!fits) leaveLatest();
+        if (!fits) {
+          // Stopped at the first bubble, the list stays there while the rest arrives, also after a send.
+          sendPinned.current = false;
+          leaveLatest();
+        }
         // A reply moves the list on the send's curve, whether it comes alone or in a batch.
         moveTo(Math.max(state.scroll, target), CHAT_SPRING.push);
       });

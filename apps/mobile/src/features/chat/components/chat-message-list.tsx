@@ -2678,11 +2678,21 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
     const previousIndex = rows.findLastIndex((row) => row.id === previousId);
     const firstNew = previousIndex >= 0 ? rows[previousIndex + 1] : undefined;
-    const readFrom =
-      unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex
-        ? unreadLineRowId
-        : undefined;
-    if (firstNew) followArrival(firstNew.id, readFrom);
+    if (!firstNew) return;
+    const readFrom: string[] = [];
+    if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex)
+      readFrom.push(unreadLineRowId);
+    // Replies that keep coming one after another are read from the first of them: the first reply
+    // since the user's last message, or the first of this batch when it brings several.
+    const isReply = (row: VisibleMessage) => row.kind === "message" && row.author === "agent";
+    const arrived = rows.slice(previousIndex + 1).filter(isReply);
+    const lastUser = rows.findLastIndex((row) => row.kind === "message" && row.author === "user");
+    const runStart = rows.findIndex((row, index) => index > lastUser && isReply(row));
+    const runStartId = runStart >= 0 && runStart <= previousIndex ? rows[runStart]?.id : undefined;
+    if (arrived.length > 0 && runStartId) readFrom.push(runStartId);
+    const firstArrived = arrived.length > 1 ? arrived[0]?.id : undefined;
+    if (firstArrived) readFrom.push(firstArrived);
+    followArrival(firstNew.id, readFrom);
   }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, unreadLineRowId]);
   const list = useMemo(
     () => (

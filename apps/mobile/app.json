@@ -367,7 +367,8 @@
       "./plugins/with-shortcuts",
       "./plugins/with-watch-targets",
       "./plugins/with-car-play",
-      "./plugins/with-xcode-warning-fixes"
+      "./plugins/with-xcode-warning-fixes",
+      "./plugins/with-diag-logging"
     ],
     "experiments": {
       "typedRoutes": true,

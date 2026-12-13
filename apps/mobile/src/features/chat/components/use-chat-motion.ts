@@ -14,6 +14,7 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
+import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
@@ -420,6 +421,7 @@ export function useChatMotion(
         }
         if (keyboardMoving.get()) {
           heldByKeyboard.set(true);
+          scheduleOnRN(diag, "chat.move.held", { target: Math.round(target), by: "keyboard" });
           if (send) scheduleOnRN(releaseThinking);
           return;
         }
@@ -429,6 +431,15 @@ export function useChatMotion(
           if (send) scheduleOnRN(releaseThinking);
           return;
         }
+        // Streaming retargets of the follow spring are frequent; only new moves and pushes are logged.
+        if (!continuing || spring === CHAT_SPRING.push)
+          scheduleOnRN(diag, "chat.move", {
+            from: Math.round(position.get()),
+            target: Math.round(target),
+            spring: spring === CHAT_SPRING.push ? "push" : "follow",
+            continuing,
+            send,
+          });
         moving.set(true);
         pushing.set(spring === CHAT_SPRING.push);
         position.set(
@@ -683,7 +694,13 @@ export function useChatMotion(
         composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
       ),
     (visible, previous) => {
-      if (visible !== previous) scheduleOnRN(updateAtLatest, visible);
+      if (visible === previous) return;
+      scheduleOnRN(updateAtLatest, visible);
+      scheduleOnRN(diag, "chat.atLatest", {
+        visible,
+        offset: Math.round(scrollOffset.get()),
+        content: Math.round(content.get()),
+      });
     },
   );
   useAnimatedReaction(
@@ -736,6 +753,11 @@ export function useChatMotion(
       if (far === farFromLatestNow.get()) return;
       farFromLatestNow.set(far);
       scheduleOnRN(setFarFromLatest, far);
+      scheduleOnRN(diag, "chat.latestButton", {
+        shown: far,
+        distance: Math.round(distance),
+        batch: batchOverflow.get(),
+      });
     },
   );
   useAnimatedReaction(
@@ -746,6 +768,30 @@ export function useChatMotion(
       if (y >= lowestOffset.get() - 24) return;
       scrolledUp.set(true);
       scheduleOnRN(setUserScrolled, true);
+    },
+  );
+  // Diagnostics: one-frame offset jumps of 40pt or more that no finger made, with the sizes that
+  // moved and whether one of our springs or the keyboard was running.
+  useAnimatedReaction(
+    () => ({ y: scrollOffset.get(), c: content.get(), k: keyboardHeight.get(), i: insetHeight.get() }),
+    (now, before) => {
+      if (!before || !revealed.get() || dragging.get()) return;
+      if (Math.abs(now.y - before.y) < 40) return;
+      // A long glide of ours moves this far by itself; it counts only when a size changed with it.
+      if (moving.get() && now.c === before.c && now.i === before.i) return;
+      scheduleOnRN(diag, "chat.offsetJump", {
+        from: Math.round(before.y),
+        to: Math.round(now.y),
+        content: Math.round(now.c),
+        contentBefore: Math.round(before.c),
+        inset: Math.round(now.i),
+        insetBefore: Math.round(before.i),
+        kbHeight: Math.round(now.k),
+        viewport: Math.round(viewport.get()),
+        moving: moving.get(),
+        pushing: pushing.get(),
+        keyboardMoving: keyboardMoving.get(),
+      });
     },
   );
   const swapping = useSharedValue(false);
@@ -823,6 +869,11 @@ export function useChatMotion(
     // drawn ahead for it, so the glide passes through the conversation instead of empty space.
     const distance = endOffset() - scrollOffset.get();
     setGlideReach(distance > measurements.current.viewport ? Math.ceil(distance) : 0);
+    diag("chat.send", {
+      distance: Math.round(distance),
+      glide: distance > measurements.current.viewport,
+      keyboard: Math.round(keyboardHeight.get()),
+    });
     setFollowing(true);
     interrupted.set(false);
     pending.current = { baseline: current.current.lastUserId };
@@ -836,7 +887,7 @@ export function useChatMotion(
       sendHoldTimer.current = null;
       sendHold.set(false);
     }, SEND_LIFT_HOLD_MS);
-  }, [endOffset, interrupted, scrollOffset, setFollowing, sendHold]);
+  }, [endOffset, interrupted, keyboardHeight, scrollOffset, setFollowing, sendHold]);
   useEffect(
     () => () => {
       if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
@@ -888,6 +939,11 @@ export function useChatMotion(
   const drags = useRef(0);
   const onScrollBeginDrag = useCallback(() => {
     dragFrom.current = { offset: scrollOffset.get(), following: followLatest.current };
+    diag("chat.drag", {
+      offset: Math.round(scrollOffset.get()),
+      following: followLatest.current,
+      moving: moving.get(),
+    });
     interrupt();
     drags.current += 1;
     dragging.set(true);
@@ -895,7 +951,7 @@ export function useChatMotion(
     leaveLatest();
     reveal();
     cancelSend();
-  }, [interrupt, leaveLatest, reveal, cancelSend, dragging, scrollOffset]);
+  }, [interrupt, leaveLatest, reveal, cancelSend, dragging, moving, scrollOffset]);
   const openAt = useCallback(
     async (rowId: string, unread = false, place?: number): Promise<void> => {
       interrupt();
@@ -946,6 +1002,13 @@ export function useChatMotion(
           await afterLayout();
         }
       } catch {}
+      diag("chat.openAt", {
+        row: rowId.slice(0, 8),
+        unread,
+        place: place === undefined ? null : Math.round(place),
+        landed: shown === null ? null : Math.round(shown),
+        dragged: drags.current !== startDrags,
+      });
       reveal();
       const state = unread && drags.current === startDrags ? listRef.current?.getState() : undefined;
       if (state) {
@@ -959,6 +1022,7 @@ export function useChatMotion(
     (pin = false) => {
       interrupted.set(false);
       growth.current = pin;
+      diag("chat.returnToLatest", { pin });
       setFollowing(true);
       setPinnedToLatest(pin);
       setLatestGeneration((generation) => generation + 1);
@@ -1045,6 +1109,7 @@ export function useChatMotion(
             : endOffset();
         // A single reply keeps the list on the end however tall it is, like a messenger.
         if (readFrom === undefined) {
+          diag("chat.arrival", { mode: "end", scroll: Math.round(state.scroll), end: Math.round(endOffset()), frames });
           growth.current = true;
           batchOverflow.set(false);
           moveTo(Math.max(state.scroll, endOffset()), CHAT_SPRING.push);
@@ -1052,6 +1117,16 @@ export function useChatMotion(
         }
         const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, top);
         const fits = measured && end - target <= END_SLACK;
+        diag("chat.arrival", {
+          mode: fits ? "fit" : "stop",
+          scroll: Math.round(state.scroll),
+          readFrom: Math.round(readFrom),
+          target: Math.round(target),
+          end: Math.round(end),
+          room: Math.round(room),
+          measured,
+          frames,
+        });
         growth.current = fits;
         // A stopped batch can hide the last row even inside the normal show threshold.
         batchOverflow.set(!fits);

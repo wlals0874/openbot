@@ -75,6 +75,7 @@ import { BloubStageProvider, useBloubStageRequest } from "@/shared/components/bl
 import { BLOUB_PRIORITY } from "@/shared/components/bloub-stage/bloub-stage-store";
 import { StateLayer } from "@/shared/components/states/state-layer";
 import { headerFontOptions, navigationFonts } from "@/shared/lib/app-font";
+import { DiagTracker } from "@/shared/lib/diag-tracker";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { nativeSplash } from "@/shared/lib/native-splash";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
@@ -322,7 +323,9 @@ export default function RootLayout() {
                     <MobileAnalyticsLifecycle />
                     {__DEV__ ? <DevelopmentConnectLinkHandler /> : null}
                     <AppLoadingOverlayProvider>
-                      <RootNavigator />
+                      <DiagTracker>
+                        <RootNavigator />
+                      </DiagTracker>
                     </AppLoadingOverlayProvider>
                   </MobileSessionProvider>
                 </BloubStageProvider>

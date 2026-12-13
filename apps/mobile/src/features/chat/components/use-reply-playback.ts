@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
+import { diag } from "@/shared/lib/diag-log";
 import { REPLY_CATCH_UP_STEP_MS, replyCatchUpStep } from "../model/reply-catch-up";
 import type { createReplyReveal } from "../model/reply-reveal";
 import { REPLY_FLUSH_AFTER_MS, replyFlushes, replyWordDelay } from "../model/reply-reveal";
@@ -76,6 +77,14 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
     let followed = 0;
     let timer: ReturnType<typeof setTimeout>;
     const started = Date.now();
+    // Diagnostics: how late each tick fires, which shows a busy JS thread as a stutter in the reply.
+    let due = started + 32;
+    let lateTotal = 0;
+    let ticks = 0;
+    const schedule = (ms: number) => {
+      due = Date.now() + ms;
+      timer = setTimeout(tick, ms);
+    };
     const show = (next: number) => {
       position = next;
       progress.set(id, position);
@@ -83,6 +92,10 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
     };
     const tick = () => {
       const words = currentPlan.current.words;
+      const late = Date.now() - due;
+      ticks += 1;
+      lateTotal += Math.max(0, late);
+      if (late > 50) diag("reply.late", { late, pos: position, words: words.length, catchUp });
       if (
         !catchUp &&
         callbacks.current?.complete &&
@@ -90,6 +103,7 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
         replyFlushes(words, position)
       ) {
         catchUp = replyCatchUpStep(words.length - position);
+        diag("reply.flush", { pos: position, words: words.length, step: catchUp, after: Date.now() - started });
         callbacks.current.onFlush();
       }
       const behind = words.length - position;
@@ -98,30 +112,42 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
         show(Math.min(words.length, position + replyCatchUpStep(behind - STREAM_BACKLOG_WORDS / 2)));
         followed += 1;
         if (followed % FOLLOW_WORD_TICKS === 1) callbacks.current?.onWord(words[position - 1] ?? "", position - 1);
-        timer = setTimeout(tick, REPLY_CATCH_UP_STEP_MS);
+        schedule(REPLY_CATCH_UP_STEP_MS);
         return;
       }
       if (catchUp) {
         show(Math.min(words.length, position + catchUp));
-        if (position < words.length) timer = setTimeout(tick, REPLY_CATCH_UP_STEP_MS);
-        else setResumed(false);
+        if (position < words.length) schedule(REPLY_CATCH_UP_STEP_MS);
+        else {
+          diag("reply.done", { words: words.length, ms: Date.now() - started, ticks, late: lateTotal, flushed: true });
+          setResumed(false);
+        }
         return;
       }
       const word = words[position];
       if (word === undefined) {
         if (callbacks.current?.complete) {
-          if (played) callbacks.current.onComplete();
+          if (played) {
+            diag("reply.done", {
+              words: words.length,
+              ms: Date.now() - started,
+              ticks,
+              late: lateTotal,
+              flushed: false,
+            });
+            callbacks.current.onComplete();
+          }
           setResumed(false);
           return;
         }
-        timer = setTimeout(tick, 32);
+        schedule(32);
         return;
       }
       played = true;
       const step = revealStep(words, position);
       show(position + step.count);
       callbacks.current?.onWord(step.last, step.cue);
-      timer = setTimeout(tick, position < words.length ? step.delay : 180);
+      schedule(position < words.length ? step.delay : 180);
     };
     timer = setTimeout(tick, 32);
     return () => clearTimeout(timer);

@@ -144,6 +144,7 @@ import type { PendingApproval } from "@/features/workspace/model/pending-approva
 import { useColumnWidth } from "@/shared/components/adaptive-split";
 import { MenuView } from "@/shared/components/menu-view";
 import { LoadFailedView, RetryLine } from "@/shared/components/states/state-views";
+import { diag } from "@/shared/lib/diag-log";
 import { haptics } from "@/shared/lib/haptics";
 import { useMotionPreference, useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
@@ -2553,6 +2554,16 @@ export const ChatMessageList = memo(function ChatMessageList({
   useLayoutEffect(() => {
     shownActivityKeys.current = new Set(visibleActivityKey ? visibleActivityKey.split("\n") : []);
   }, [visibleActivityKey]);
+  const activityCount = activityRows.length;
+  useEffect(
+    () =>
+      diag("chat.activityRows", {
+        shown: visibleActivityKey ? visibleActivityKey.split("\n").length : 0,
+        all: activityCount,
+        held: thinkingHeld,
+      }),
+    [visibleActivityKey, activityCount, thinkingHeld],
+  );
 
   const historyVisible = motion.historyVisible;
   const startReached = useLatest(() => {
@@ -2692,6 +2703,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (arrived.length > 0 && runStartId) readFrom.push(runStartId);
     const firstArrived = arrived.length > 1 ? arrived[0]?.id : undefined;
     if (firstArrived) readFrom.push(firstArrived);
+    diag("chat.arrivalBatch", {
+      rows: rows.length - previousIndex - 1,
+      replies: arrived.length,
+      newLine: readFrom[0] === unreadLineRowId && unreadLineRowId !== null,
+      runStart: runStartId !== undefined,
+      candidates: readFrom.length,
+    });
     followArrival(firstNew.id, readFrom);
   }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, unreadLineRowId]);
   const list = useMemo(

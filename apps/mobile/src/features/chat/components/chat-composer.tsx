@@ -63,6 +63,7 @@ import {
   composerBottomGap,
   restingComposerHeight,
 } from "@/shared/lib/composer-metrics";
+import { diag } from "@/shared/lib/diag-log";
 import { useFontScale } from "@/shared/lib/font-scale";
 import { haptics } from "@/shared/lib/haptics";
 import { useMotionPreference, useReducedMotion } from "@/shared/lib/motion";
@@ -570,6 +571,8 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     // Growing follows typing quickly; shrinking, as after a send, moves on the list's push curve.
     const shrinks = fieldHeight < lastFieldHeight.current;
+    if (fieldHeight !== lastFieldHeight.current)
+      diag("composer.height", { from: Math.round(lastFieldHeight.current), to: Math.round(fieldHeight), shrinks });
     lastFieldHeight.current = fieldHeight;
     fieldHeightValue.set(
       shrinks && !reducedMotion
@@ -1209,13 +1212,20 @@ export const ChatComposer = memo(function ChatComposer({
                         });
                       }}
                       onFocus={() => {
+                        diag("composer.focus", { keyboard: Keyboard.isVisible() });
                         sendGate.focus();
                         setFocused(true);
                         sendAfterRefocus.current?.();
                       }}
-                      onBlur={() => setFocused(false)}
+                      onBlur={() => {
+                        diag("composer.blur", { keyboard: Keyboard.isVisible() });
+                        setFocused(false);
+                      }}
                       onChangeText={(text) => {
-                        if (sendGate.ignoresFieldText()) return;
+                        if (sendGate.ignoresFieldText()) {
+                          diag("composer.ignored", { len: text.length });
+                          return;
+                        }
                         if (dictationBusy) {
                           if (dictating) finishDictation();
                           return;

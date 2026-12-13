@@ -21,6 +21,7 @@ import {
   useComposerDictationWithSettings,
 } from "@/features/chat/components/use-composer-dictation";
 import { useLeaveChat } from "@/features/chat/components/use-leave-chat";
+import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import { projectChatMessages } from "@/features/chat/model/chat-messages";
 import type { AgentChatTarget } from "@/features/chat/model/chat-target";
 import {
@@ -134,7 +135,7 @@ function SideQuestionChat({ target }: { target: AgentChatTarget }) {
   ]);
   const appActive = useAppActive();
   const lastUserId = messages.findLast((row) => row.kind === "message" && row.author === "user")?.id ?? null;
-  const motion = useChatMotion(insets.top + 84, keyboardOffset, true, messages.length > 0, lastUserId);
+  const motion = useChatMotion(chatHeaderHeight(insets.top), keyboardOffset, true, messages.length > 0, lastUserId);
   const dictation = useComposerDictation({
     enabled: isFocused && canAsk,
     focused: isFocused,

@@ -100,6 +100,7 @@ import {
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
+import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import { chatListView } from "@/features/chat/model/chat-list-view";
 import {
   type ChatBubbleMessage,
@@ -2019,7 +2020,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   useEffect(() => {
     if (unreadRowMissing || shownWithoutUnread) focusHandlers.current.onFocusPlaced?.();
   }, [unreadRowMissing, shownWithoutUnread, focusHandlers]);
-  const header = topInset + 84;
+  const header = chatHeaderHeight(topInset);
   const screen = useWindowDimensions();
   const sharedValues = useMemo(
     () => ({ scrollOffset: motion.scrollOffset, isAtEnd: motion.atEnd }),
@@ -2566,7 +2567,8 @@ export const ChatMessageList = memo(function ChatMessageList({
     listRef,
     startsAtEnd: listStartsAtEnd,
     followsEnd,
-    composerHeight,
+    insetHeight,
+    liftFrozen,
     keyboardLiftBehavior,
     onContentSizeChange,
     onViewportLayout,
@@ -2659,7 +2661,8 @@ export const ChatMessageList = memo(function ChatMessageList({
         maintainVisibleContentPosition={KEEP_VISIBLE_POSITION}
         maintainScrollAtEnd={followsEnd ? FOLLOW_END : false}
         sharedValues={sharedValues}
-        contentInsetEndAdjustment={composerHeight}
+        contentInsetEndAdjustment={insetHeight}
+        freeze={liftFrozen}
         keyboardOffset={keyboardOffset}
         keyboardLiftBehavior={keyboardLiftBehavior}
         applyWorkaroundForContentInsetHitTestBug
@@ -2696,7 +2699,8 @@ export const ChatMessageList = memo(function ChatMessageList({
       motion.scrollViewRef,
       followsEnd,
       sharedValues,
-      composerHeight,
+      insetHeight,
+      liftFrozen,
       keyboardOffset,
       keyboardLiftBehavior,
       onReady,

@@ -28,7 +28,10 @@ import { type ListFrame, placeInList } from "./list-frame";
 // A sent message leaves the composer as a ghost of its own text: the text block takes the bubble
 // colour where it stands, spanning from the text to the composer's far edge, then rises into its
 // row, narrowing to the right-aligned bubble on the same curve as the list push. The real row stays hidden until the ghost covers it exactly.
-const GHOST_TIMEOUT_MS = 1600;
+// A ghost is always gone this soon after the send, wherever its flight stands.
+const GHOST_TIMEOUT_MS = 1000;
+// A ghost that can't find its row by then gives way to the row at once.
+const GHOST_FIND_MS = 150;
 const LANDING_TOLERANCE = 0.5;
 const LANDED_PROGRESS = 0.999;
 // A ghost waits this many frames for the list push, so both start on the same frame.
@@ -134,6 +137,12 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   const capture = useCallback(
     (text: GhostText) => {
       const { textTop, textWidth, visibleLines, lineHeight } = text;
+      // Text taller than the composer shows has no ghost: the composer holds only part of it, and its
+      // bubble can stand taller than the screen.
+      if (text.lines > visibleLines) {
+        captured.current = null;
+        return;
+      }
       const origin = runOnUISync(() => {
         "worklet";
         const root = measure(rootRef);
@@ -294,9 +303,18 @@ function FlyingGhost({
     if (hasBubble.get()) sinceBubble.set(sinceBubble.get() + step);
     const root = measure(rootRef);
     const target = measure(targetRef);
-    if (!root || !target || target.width <= 0 || target.height <= 0) return;
-    const place = placeInList(list, target);
-    if (!place) return;
+    const place = root && target && target.width > 0 && target.height > 0 ? placeInList(list, target) : null;
+    if (!root || !target || !place) {
+      // A row drawn some other way never takes the ghost's ref. It shows at once instead of under a
+      // ghost that stands still over the composer.
+      if (!gap.get() && elapsed.get() >= GHOST_FIND_MS) {
+        landed.set(true);
+        const shown = revealed.get();
+        revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
+        scheduleOnRN(finish, id);
+      }
+      return;
+    }
     const now = {
       x: target.pageX - root.pageX,
       y: place.pageY - root.pageY,

@@ -8,6 +8,7 @@ interface ChatSpringAnimation extends AnimationObject<number> {
   toValue: number;
   velocity: number;
   span: number;
+  omega: number;
   lastTimestamp: number;
   stepped: boolean;
 }
@@ -19,6 +20,11 @@ const FRAME_MS = 1000 / 60;
 const MAX_STEP_MS = 2 * FRAME_MS;
 // A spring rests once it is this share of its distance away and slow.
 const REST_SHARE = 1e-3;
+// The fastest a chat spring moves from rest, in points per second. A long move, such as the push for a
+// bubble taller than the screen, takes longer instead of crossing the screen in a few frames; a short
+// one keeps its curve. The floor keeps a very long move from crawling.
+const MAX_SPEED = 2000;
+const MIN_OMEGA = 9;
 
 // A critically damped spring that catches up at most one dropped frame, and whose first step is one frame
 // long. A retarget keeps the running velocity when it still points at the new target, so a second send continues the push.
@@ -38,7 +44,7 @@ export function withChatSpring(
   "worklet";
   return defineAnimation<ChatSpringAnimation>(toValue, () => {
     "worklet";
-    const omega = Math.sqrt(spring.stiffness / spring.mass);
+    const springOmega = Math.sqrt(spring.stiffness / spring.mass);
 
     function onFrame(animation: ChatSpringAnimation, now: number): boolean {
       // The first step is one frame whenever in the frame the push began, so every push draws the same curve.
@@ -46,6 +52,7 @@ export function withChatSpring(
         (animation.stepped ? Math.min(Math.max(now - animation.lastTimestamp, 0), MAX_STEP_MS) : FRAME_MS) / 1000;
       animation.lastTimestamp = now;
       animation.stepped = true;
+      const omega = animation.omega;
       const offset = animation.current - animation.toValue;
       const carry = animation.velocity + omega * offset;
       const decay = Math.exp(-omega * dt);
@@ -73,6 +80,8 @@ export function withChatSpring(
       // Inertia is kept only while it still points at the new target.
       animation.velocity = (animation.toValue - value) * velocity > 0 ? velocity : 0;
       animation.span = Math.max(Math.abs(animation.toValue - value), 1e-3);
+      // From rest, a critically damped spring peaks at omega * span / e.
+      animation.omega = Math.min(springOmega, Math.max(MIN_OMEGA, (MAX_SPEED * Math.E) / animation.span));
       animation.lastTimestamp = previous?.lastTimestamp || now;
     }
 
@@ -83,6 +92,7 @@ export function withChatSpring(
       current: toValue,
       velocity: 0,
       span: 1,
+      omega: springOmega,
       lastTimestamp: 0,
       stepped: false,
       callback,

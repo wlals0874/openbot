@@ -57,8 +57,9 @@ export const SEND_SOFT_OPACITY = 0.5;
 // With reduced motion nothing moves; rows fade in this long.
 export const REDUCED_FADE_MS = 150;
 export const REDUCED_FADE_IN = FadeIn.duration(REDUCED_FADE_MS).reduceMotion(ReduceMotion.Never);
-// The waiting row gives way to its reply this fast.
-export const WAITING_OUT_MS = 70;
+// The waiting row gives way to its reply this fast: a short crossfade with the reply filling in at
+// its place, rather than a cut of a frame or two.
+export const WAITING_OUT_MS = 150;
 export const WAITING_OUT = FadeOut.duration(WAITING_OUT_MS).reduceMotion(ReduceMotion.Never);
 // When a reply shows its first word, its waiting row starts fading where it stands and the reply
 // unfolds a frame later, rising from under the composer into the room the row keeps until the reply

@@ -82,6 +82,7 @@ import { END_X } from "@/shared/lib/text-direction";
 import { useAppActive } from "@/shared/lib/use-app-active";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import { useReducedTransparency } from "@/shared/lib/use-reduced-transparency";
+import { chatHeaderHeight } from "../model/chat-layout";
 import { mentionDraft } from "../model/chat-mentions";
 import type { ChatTarget } from "../model/chat-target";
 import { getComposerDraft, useComposerDraftSetter } from "../model/composer-drafts";
@@ -116,6 +117,7 @@ import {
 import { ChatAttachmentPanel } from "./chat-attachment-panel";
 import { ChatBackdropLayer, useChatBackdropBase } from "./chat-backdrop-layer";
 import { ChatBackdropUndo } from "./chat-backdrop-undo";
+import { chatMarkdownIsPlain } from "./chat-markdown";
 import type { OutboxRowStatus } from "./chat-outbox-status";
 import { ChatQueueButton } from "./chat-queue-button";
 import { ChatSelectionBar } from "./chat-selection-bar";
@@ -696,7 +698,7 @@ export function ChatView({
   // keep following the end until that sync has had its turn, unless the person scrolls first.
   const syncPending = ready && (!showsOnline(server) || server?.resuming === true);
   const motion = useChatMotion(
-    insets.top + 84,
+    chatHeaderHeight(insets.top),
     keyboardOffset,
     ready,
     messages.some(rowShown),
@@ -712,7 +714,7 @@ export function ChatView({
       topRef: listTopRef,
       viewportRef: motion.scrollViewRef,
       scrollOffset: motion.scrollOffset,
-      top: insets.top + 84,
+      top: chatHeaderHeight(insets.top),
     }),
     [listTopRef, motion.scrollViewRef, motion.scrollOffset, insets.top],
   );
@@ -1078,7 +1080,8 @@ export function ChatView({
       return submitted;
     }
 
-    // The text leaves the composer as a ghost that rises into its row.
+    // The text leaves the composer as a ghost that rises into its row. A body that draws as something
+    // other than its own lines, such as a table, rises from the composer as its bubble instead.
     const ghostSend =
       isIOS &&
       ready &&
@@ -1088,7 +1091,8 @@ export function ChatView({
       Boolean(body) &&
       !replyTarget &&
       !selection &&
-      files.length === 0;
+      files.length === 0 &&
+      chatMarkdownIsPlain(body);
     setDraft("");
     const submittedReply = replyTarget;
     setReplyTarget(null);

@@ -29,6 +29,7 @@ import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import { typeScale } from "@/shared/lib/type-scale";
 import { useVerticalBarShown } from "@/shared/lib/vertical-bar";
+import { CHAT_HEADER_EDGE } from "../model/chat-layout";
 import type { ChatTarget } from "../model/chat-target";
 
 const TITLE_PILL_MAX_WIDTH = 200;
@@ -418,7 +419,7 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </Stack.Toolbar>
         <SheetScrollEdgeEffect
-          style={{ height: topInset + 82, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
+          style={{ height: topInset + CHAT_HEADER_EDGE, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
         />
         {verticalBar ? (
           <View
@@ -470,7 +471,7 @@ export const ChatHeader = memo(function ChatHeader({
         {deleteButton ?? trailingButtons}
       </View>
       <SheetScrollEdgeEffect
-        style={{ height: topInset + 82, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
+        style={{ height: topInset + CHAT_HEADER_EDGE, left: 0, position: "absolute", right: 0, top: 0, zIndex: 10 }}
       />
     </>
   );

@@ -50,6 +50,14 @@ const ARRIVAL_MEASURE_FRAMES = 30;
 const SEND_GROWTH_MS = 700;
 // How long the growth of a reply that replaces the thinking row stays on the push curve.
 const REPLY_UNFOLD_MS = 450;
+// After a send, the keyboard swaps its suggestion bar for the empty field's one. For this long the
+// list's own keyboard and composer corrections stay off, and the push owns the offset.
+const SEND_LIFT_HOLD_MS = 1200;
+// A composer that changes height by more than this in one layout, such as a card above it coming or
+// going, moves the list's end on the push curve. Smaller steps, such as a line of typing, follow at once.
+const COMPOSER_STEP = 12;
+// The composer counts as resizing until it has kept its height this long.
+const COMPOSER_SETTLE_MS = 300;
 
 type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
 
@@ -122,6 +130,11 @@ export function useChatMotion(
     transform: [{ translateY: -Math.max(0, keyboardHeight.get() - keyboardOffset) }],
   }));
   const composerHeight = useSharedValue(0);
+  // The room the list keeps under its end for the composer. A step in the composer's height reaches
+  // it on the push curve, so the list moves with it instead of jumping by the step.
+  const insetHeight = useSharedValue(0);
+  const insetMoving = useSharedValue(false);
+  const composerResizing = useSharedValue(false);
   const viewport = useSharedValue(0);
   const content = useSharedValue(0);
   const scrollOffset = useSharedValue(0);
@@ -155,14 +168,12 @@ export function useChatMotion(
   const followLatest = useRef(true);
   // The UI-thread copy of followLatest: while the list follows the end, the latest button stays away.
   const following = useSharedValue(true);
-  // A list that follows the end always rises with the keyboard. The scroll view's own at-end test
-  // is left out of it: it is made on its own terms, a frame behind a growing reply.
-  const [keyboardLiftBehavior, setKeyboardLiftBehavior] = useState<"always" | "never">("always");
+  const [followingEnd, setFollowingEnd] = useState(true);
   const setFollowing = useCallback(
     (follow: boolean) => {
       followLatest.current = follow;
       following.set(follow);
-      setKeyboardLiftBehavior(follow ? "always" : "never");
+      setFollowingEnd(follow);
     },
     [following],
   );
@@ -360,6 +371,18 @@ export function useChatMotion(
   // and catches up once the keyboard has settled.
   const keyboardMoving = useSharedValue(false);
   const heldByKeyboard = useSharedValue(false);
+  // While a push of ours runs, and for a moment after a send, the scroll view's own keyboard and
+  // composer corrections are frozen: they start from where the list was a frame ago and pull it off
+  // the push. A keyboard change in that time is followed here, frame by frame.
+  const pushing = useSharedValue(false);
+  const sendHold = useSharedValue(false);
+  const keyboardRide = useSharedValue(false);
+  const liftFrozen = useSharedValue(false);
+  const rideFrom = useSharedValue({ offset: 0, obstruction: 0 });
+  useAnimatedReaction(
+    () => (moving.get() && pushing.get()) || sendHold.get() || keyboardRide.get(),
+    (frozen) => liftFrozen.set(frozen),
+  );
   const growth = useRef(false);
   const sendUntil = useRef(0);
   const moveTo = useCallback(
@@ -382,6 +405,7 @@ export function useChatMotion(
           return;
         }
         moving.set(true);
+        pushing.set(spring === CHAT_SPRING.push);
         position.set(
           withChatSpring(target, spring, reducedMotion, (finished) => {
             if (!finished) return;
@@ -398,6 +422,7 @@ export function useChatMotion(
       keyboardMoving,
       moving,
       position,
+      pushing,
       reducedMotion,
       releaseThinking,
       scrollOffset,
@@ -438,21 +463,64 @@ export function useChatMotion(
         "worklet";
         if (event.duration <= 0) return;
         keyboardMoving.set(true);
+        // The scroll view skips a keyboard change that starts while it is frozen. The list then rides
+        // the keyboard from here: to the end while it follows, or by the keyboard's change otherwise.
+        if (liftFrozen.get()) {
+          // The send's hold ends here, so the scroll view takes the keyboard's new room back as soon
+          // as the keyboard rests, before the list settles at the end.
+          sendHold.set(false);
+          keyboardRide.set(true);
+          rideFrom.set({
+            offset: scrollOffset.get(),
+            obstruction: keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+          });
+        }
         if (!moving.get()) return;
         cancelAnimation(position);
         moving.set(false);
         heldByKeyboard.set(true);
       },
+      onMove: (event) => {
+        "worklet";
+        if (!keyboardRide.get() || dragging.get()) return;
+        const obstruction = Math.max(0, event.height - keyboardOffset);
+        const end = Math.max(0, content.get() - viewport.get() + composerHeight.get() + obstruction);
+        const from = rideFrom.get();
+        const y = following.get() ? end : Math.min(end, Math.max(0, from.offset + obstruction - from.obstruction));
+        scrollTo(scrollViewRef, 0, y, false);
+      },
       onEnd: () => {
         "worklet";
+        const rode = keyboardRide.get();
+        keyboardRide.set(false);
         if (!keyboardMoving.get()) return;
         keyboardMoving.set(false);
-        if (!heldByKeyboard.get()) return;
+        if (!heldByKeyboard.get() && !rode) return;
         heldByKeyboard.set(false);
         scheduleOnRN(catchUpAfterKeyboard);
       },
     },
-    [keyboardMoving, heldByKeyboard, moving, position, catchUpAfterKeyboard],
+    [
+      keyboardMoving,
+      heldByKeyboard,
+      moving,
+      position,
+      catchUpAfterKeyboard,
+      liftFrozen,
+      sendHold,
+      keyboardRide,
+      rideFrom,
+      scrollOffset,
+      keyboardDismissed,
+      keyboardHeight,
+      keyboardOffset,
+      dragging,
+      content,
+      viewport,
+      composerHeight,
+      following,
+      scrollViewRef,
+    ],
   );
   // A reply that takes the thinking row's place grows the list by the difference on the push curve,
   // the one the send moved on, rather than the quicker curve that keeps up with streaming words.
@@ -477,13 +545,48 @@ export function useChatMotion(
     },
     [content, endOffset, moveTo],
   );
+  const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (composerSettle.current !== null) clearTimeout(composerSettle.current);
+    },
+    [],
+  );
   const onComposerLayout = useCallback(
     (event: Pick<LayoutChangeEvent, "nativeEvent">) => {
       const height = event.nativeEvent.layout.height + 20;
+      const previous = measurements.current.composer;
       measurements.current.composer = height;
       composerHeight.set(height);
+      if (previous === height) return;
+      const step = previous > 0 && shown.current && !reducedMotion && Math.abs(height - previous) > COMPOSER_STEP;
+      scheduleOnUI(() => {
+        "worklet";
+        if (!step && !insetMoving.get()) {
+          insetHeight.set(height);
+          return;
+        }
+        insetMoving.set(true);
+        insetHeight.set(
+          withChatSpring(height, CHAT_SPRING.push, reducedMotion, (finished) => {
+            if (finished) insetMoving.set(false);
+          }),
+        );
+      });
+      if (previous === 0) return;
+      // While the latest button would read a composer still growing or shrinking, it waits.
+      composerResizing.set(true);
+      if (composerSettle.current !== null) clearTimeout(composerSettle.current);
+      composerSettle.current = setTimeout(() => {
+        composerSettle.current = null;
+        composerResizing.set(false);
+      }, COMPOSER_SETTLE_MS);
+      // With the scroll view's correction frozen, a running push, or a list resting after a send, takes
+      // the new height into its own curve: one move, not a jump and a push.
+      if (shown.current && followLatest.current && !pending.current && (moving.get() || liftFrozen.get()))
+        moveTo(endOffset(), CHAT_SPRING.push);
     },
-    [composerHeight],
+    [composerHeight, insetHeight, insetMoving, composerResizing, reducedMotion, moving, liftFrozen, moveTo, endOffset],
   );
   useLayoutEffect(() => {
     if (!pending.current || !lastUserId || lastUserId === pending.current.baseline) return;
@@ -520,36 +623,45 @@ export function useChatMotion(
   );
   useAnimatedReaction(
     () =>
-      revealed.get() &&
-      chatContentIsVisible(
-        content.get(),
-        viewport.get(),
-        scrollOffset.get(),
-        Math.max(
-          0,
-          composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
-        ),
-        END_SLACK,
-      ),
+      // While the keyboard or the composer moves, the offset and the room under the end change on
+      // different frames; the end is read again once they rest.
+      keyboardMoving.get() || composerResizing.get() || insetMoving.get()
+        ? null
+        : revealed.get() &&
+          chatContentIsVisible(
+            content.get(),
+            viewport.get(),
+            scrollOffset.get(),
+            Math.max(
+              0,
+              insetHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+            ),
+            END_SLACK,
+          ),
     (atEnd, previous) => {
-      if (atEnd !== previous) scheduleOnRN(updateAtScrollEnd, atEnd);
+      if (atEnd !== null && atEnd !== previous) scheduleOnRN(updateAtScrollEnd, atEnd);
     },
   );
   // The latest button shows once the end is well out of reach and hides only when it is close again.
   // While the list follows the end, a reply that grows faster than the follow, or a glide down to a
-  // send, is still on its way there: the button stays away instead of blinking.
+  // send, is still on its way there: the button stays away instead of blinking. While the keyboard
+  // lifts the list, or the composer changes height, the button keeps its state and reads the distance
+  // once they rest.
   useAnimatedReaction(
     () =>
-      revealed.get() && !moving.get() && !(following.get() && !dragging.get() && !batchOverflow.get())
-        ? content.get() -
-          scrollOffset.get() -
-          viewport.get() +
-          Math.max(
-            0,
-            composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
-          )
-        : 0,
+      keyboardMoving.get() || composerResizing.get() || insetMoving.get()
+        ? null
+        : revealed.get() && !moving.get() && !(following.get() && !dragging.get() && !batchOverflow.get())
+          ? content.get() -
+            scrollOffset.get() -
+            viewport.get() +
+            Math.max(
+              0,
+              insetHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+            )
+          : 0,
     (distance) => {
+      if (distance === null) return;
       const far = latestButtonVisible(
         distance,
         farFromLatestNow.get() || batchOverflow.get(),
@@ -574,6 +686,7 @@ export function useChatMotion(
   const historyStyle = useAnimatedStyle(() => ({
     opacity: withTiming(revealed.get() ? 1 : 0, { duration: 150, reduceMotion: ReduceMotion.System }),
   }));
+  const sendHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const beginSend = useCallback(() => {
     setOpeningFollow(false);
     setPinnedToLatest(false);
@@ -588,19 +701,34 @@ export function useChatMotion(
     setSendSettling(true);
     landingSend.current += 1;
     setSendLanding(true);
-  }, [endOffset, interrupted, scrollOffset, setFollowing]);
+    sendHold.set(true);
+    if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
+    sendHoldTimer.current = setTimeout(() => {
+      sendHoldTimer.current = null;
+      sendHold.set(false);
+    }, SEND_LIFT_HOLD_MS);
+  }, [endOffset, interrupted, scrollOffset, setFollowing, sendHold]);
+  useEffect(
+    () => () => {
+      if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
+    },
+    [],
+  );
   useEffect(() => {
     if (!glideReach) return;
     const timer = setTimeout(() => setGlideReach(0), SEND_SETTLE_FALLBACK_MS);
     return () => clearTimeout(timer);
   }, [glideReach]);
   const cancelSend = useCallback(() => {
+    if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
+    sendHoldTimer.current = null;
+    sendHold.set(false);
     pending.current = null;
     growth.current = false;
     setSendSettling(false);
     setSendLanding(false);
     releaseThinking();
-  }, [releaseThinking]);
+  }, [releaseThinking, sendHold]);
   const leaveLatest = useCallback(() => {
     setUserScrolled(true);
     setPinnedToLatest(false);
@@ -799,14 +927,15 @@ export function useChatMotion(
       replyUnfolds,
       glideReach,
       composerHeight,
+      insetHeight,
+      liftFrozen,
       composerStyle,
       keyboardHeight,
       keyboardProgress,
-      keyboardLiftBehavior,
-      followsEnd:
-        (requiredInputId !== null && keyboardLiftBehavior === "always") ||
-        (openingFollow && !holdOpening) ||
-        pinnedToLatest,
+      // The list rises and falls with the keyboard wherever it stands, like iMessage: the line above
+      // the composer stays above it. Near an edge it moves only as far as the content allows.
+      keyboardLiftBehavior: "always" as const,
+      followsEnd: (requiredInputId !== null && followingEnd) || (openingFollow && !holdOpening) || pinnedToLatest,
       scrollOffset,
       moving,
       dragging,
@@ -845,10 +974,12 @@ export function useChatMotion(
       replyUnfolds,
       glideReach,
       composerHeight,
+      insetHeight,
+      liftFrozen,
       composerStyle,
       keyboardHeight,
       keyboardProgress,
-      keyboardLiftBehavior,
+      followingEnd,
       requiredInputId,
       openingFollow,
       pinnedToLatest,

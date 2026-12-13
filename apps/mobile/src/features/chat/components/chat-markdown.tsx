@@ -1170,6 +1170,12 @@ export function chatMarkdownHasTable(body: string, finished: boolean, looseTable
   );
 }
 
+// Whether a sent body draws as its own lines of text: paragraphs only. A table, list, heading, quote or
+// code block draws in a shape the composer's text can't turn into.
+export function chatMarkdownIsPlain(body: string): boolean {
+  return parseChatBody(body, true, true).every((token) => token.type === "paragraph" || token.type === "space");
+}
+
 interface BlockGroup {
   table: boolean;
   tokens: Token[];

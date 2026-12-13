@@ -23,6 +23,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { runOnUISync, scheduleOnRN, scheduleOnUI } from "react-native-worklets";
+import { diag } from "@/shared/lib/diag-log";
 import { CHAT_SCALE, CHAT_SPRING, SEND_FILL_MS, SEND_SHARPEN_MS, SEND_SOFT_OPACITY } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
 import { type ListFrame, placeInList } from "./list-frame";
@@ -49,7 +50,15 @@ const SHARPEN = Easing.out(Easing.cubic);
 // the row may still draw it blurred while it uploads.
 const TILE_RADIUS = 16;
 const PHOTO_RADIUS = 18;
-const HIDDEN = { opacity: 0 };
+// The text keeps its own size and strength through the flight: only the surface behind it starts faint
+// and short. Off, the whole ghost does, text included.
+const SEND_TEXT_STEADY = true;
+// The bubble holds the composer's lines when its row is as tall and as wide as they are, this closely.
+const SAME_WRAP_SLACK = 2;
+const CAPTURE_FRESH_MS = 500;
+const WRAP_UNKNOWN = 0;
+const WRAP_SAME = 1;
+const WRAP_DIFFERS = 2;
 
 type GhostFrame = { x: number; y: number; width: number; height: number };
 type WindowFrame = { pageX: number; pageY: number; width: number; height: number };
@@ -82,6 +91,14 @@ type Flight = {
 
 const NO_FILL: GhostFill = { className: "bg-control/60", style: undefined };
 
+function logLanding(wraps: number, ms: number, found: boolean) {
+  diag("chat.ghost.land", {
+    wrap: wraps === WRAP_SAME ? "same" : wraps === WRAP_DIFFERS ? "differs" : "unknown",
+    ms,
+    found,
+  });
+}
+
 function frameInRoot(frame: WindowFrame, root: WindowFrame): GhostFrame {
   "worklet";
   return { x: frame.pageX - root.pageX, y: frame.pageY - root.pageY, width: frame.width, height: frame.height };
@@ -93,7 +110,9 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   const tileRef = useAnimatedRef<ViewInstance>();
   const inputScroll = useSharedValue(0);
   const revealed = useSharedValue<string[]>([]);
-  const captured = useRef<{ text: GhostText | null; image: string | null; origin: GhostOrigin } | null>(null);
+  const captured = useRef<{ text: GhostText | null; image: string | null; origin: GhostOrigin; at: number } | null>(
+    null,
+  );
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const fill = useRef<GhostFill>(NO_FILL);
   const [flights, setFlights] = useState<Flight[]>([]);
@@ -158,13 +177,9 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   // synchronously so the ghost is drawn in the same frame the field empties.
   const capture = useCallback(
     (text: GhostText) => {
+      // Text taller than the composer shows leaves from the part the composer shows: the ghost starts as
+      // that window and opens to the whole bubble, its lines sliding to where the bubble holds them.
       const { textTop, textWidth, visibleLines, lineHeight } = text;
-      // Text taller than the composer shows has no ghost: the composer holds only part of it, and its
-      // bubble can stand taller than the screen.
-      if (text.lines > visibleLines) {
-        captured.current = null;
-        return;
-      }
       const origin = runOnUISync(() => {
         "worklet";
         const root = measure(rootRef);
@@ -184,7 +199,13 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
           scroll: inputScroll.get(),
         };
       });
-      captured.current = origin ? { text, image: null, origin } : null;
+      captured.current = origin ? { text, image: null, origin, at: Date.now() } : null;
+      diag("chat.ghost.capture", {
+        lines: text.lines,
+        shown: visibleLines,
+        scroll: origin ? Math.round(origin.scroll) : null,
+        measured: origin !== null,
+      });
     },
     [cardRef, fieldRef, inputScroll, rootRef],
   );
@@ -199,7 +220,9 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
         if (!root || !tile || tile.width <= 0) return null;
         return frameInRoot(tile, root);
       });
-      captured.current = frame ? { text: null, image, origin: { frame, fieldWidth: 0, scroll: 0 } } : null;
+      captured.current = frame
+        ? { text: null, image, origin: { frame, fieldWidth: 0, scroll: 0 }, at: Date.now() }
+        : null;
     },
     [rootRef, tileRef],
   );
@@ -207,7 +230,10 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
   // Called with the row the send became, in the same update that adds the row.
   const start = useCallback(
     (id: string) => {
-      const sent = captured.current;
+      // A capture belongs to the send that follows it at once. One left by a send that was turned down
+      // is not flown by a later send.
+      const held = captured.current;
+      const sent = held && Date.now() - held.at <= CAPTURE_FRESH_MS ? held : null;
       captured.current = null;
       const taken = new Set(slotOf.current.values());
       const slot = slots.findIndex((_ref, index) => !taken.has(index));
@@ -219,7 +245,15 @@ export function useSendGhost(moving: SharedValue<boolean>, cardRef: AnimatedRef<
       slotOf.current.set(id, slot);
       overComposer.current.add(id);
       setCaretHidden(true);
-      const flight: Flight = { id, ...sent, fill: fill.current, targetRef, bubble: null };
+      const flight: Flight = {
+        id,
+        text: sent.text,
+        image: sent.image,
+        origin: sent.origin,
+        fill: fill.current,
+        targetRef,
+        bubble: null,
+      };
       setFlights((current) => [...current.filter((f) => f.id !== id), flight]);
       timers.current.set(
         id,
@@ -332,6 +366,10 @@ function FlyingGhost({
   const left = useSharedValue(false);
   const hasBubble = useSharedValue(false);
   const sinceBubble = useSharedValue(0);
+  // Whether the bubble wraps the text as the composer did, known once the row is measured.
+  const wrap = useSharedValue(WRAP_UNKNOWN);
+  const wrappedHeight = text ? text.lines * text.lineHeight + BUBBLE_PADDING_Y * 2 : 0;
+  const wrappedWidth = text ? text.textWidth + BUBBLE_PADDING_X * 2 : 0;
   useLayoutEffect(() => {
     if (bubble) hasBubble.set(true);
   }, [bubble, hasBubble]);
@@ -340,7 +378,7 @@ function FlyingGhost({
     if (landed.get()) return;
     const step = Math.min(timeSincePreviousFrame ?? 16, 17);
     elapsed.set(elapsed.get() < 0 ? 0 : elapsed.get() + step);
-    if (hasBubble.get()) sinceBubble.set(sinceBubble.get() + step);
+    if (hasBubble.get() && wrap.get() === WRAP_SAME) sinceBubble.set(sinceBubble.get() + step);
     const root = measure(rootRef);
     const target = measure(targetRef);
     const place = root && target && target.width > 0 && target.height > 0 ? placeInList(list, target) : null;
@@ -352,6 +390,7 @@ function FlyingGhost({
         const shown = revealed.get();
         revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
         scheduleOnRN(finish, id);
+        scheduleOnRN(logLanding, wrap.get(), Math.round(elapsed.get()), false);
       }
       return;
     }
@@ -361,6 +400,12 @@ function FlyingGhost({
       width: target.width,
       height: target.height,
     };
+    if (wrap.get() === WRAP_UNKNOWN)
+      wrap.set(
+        Math.abs(now.height - wrappedHeight) <= SAME_WRAP_SLACK && Math.abs(now.width - wrappedWidth) <= SAME_WRAP_SLACK
+          ? WRAP_SAME
+          : WRAP_DIFFERS,
+      );
     const inList = { x: now.x, y: place.contentY, width: now.width, height: now.height };
     const was = placed.get();
     placed.set(inList);
@@ -411,6 +456,7 @@ function FlyingGhost({
     landed.set(true);
     const shown = revealed.get();
     revealed.set([...shown.slice(1 - MAX_REVEALED), id]);
+    scheduleOnRN(logLanding, wrap.get(), Math.round(elapsed.get()), true);
     if (image) scheduleOnRN(finishAfter, id, SEND_SHARPEN_MS);
     else scheduleOnRN(finish, id);
   });
@@ -439,7 +485,7 @@ function FlyingGhost({
     const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
     const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
     return {
-      opacity: SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
+      opacity: SEND_TEXT_STEADY ? 1 : SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
       left: box.x,
       top: box.y,
       width: box.width,
@@ -447,21 +493,42 @@ function FlyingGhost({
       transform: [{ scaleY: squashFrom + (1 - squashFrom) * soft }],
     };
   });
-  const fillStyle = useAnimatedStyle(() => ({
-    opacity: Math.min(1, Math.max(0, elapsed.get() + 1000 / 60) / SEND_FILL_MS),
-  }));
-  // Text that wraps the same in the bubble crossfades in place. Text that wraps differently would show
-  // two layouts at once, so the bubble's lines replace the composer's in one frame.
-  const rewraps = (text?.lines ?? 0) > 1;
-  const composerTextStyle = useAnimatedStyle(() => ({
-    opacity: 1 - Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
-    width: origin.fieldWidth,
-    transform: [{ translateY: -origin.scroll }],
-  }));
-  const bubbleTextStyle = useAnimatedStyle(() => ({
-    opacity: rewraps ? 1 : Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
-    width: row.get()?.width ?? origin.frame.width,
-  }));
+  // The frame squashes around its centre and the text stands in a layer that undoes it around the same
+  // centre, so the lines keep the size and the place they had in the composer.
+  const steadyStyle = useAnimatedStyle(() => {
+    if (!SEND_TEXT_STEADY) return { transform: [{ scaleY: 1 }] };
+    const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
+    const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
+    return { transform: [{ scaleY: 1 / (squashFrom + (1 - squashFrom) * soft) }] };
+  });
+  const fillStyle = useAnimatedStyle(() => {
+    const filled = Math.min(1, Math.max(0, elapsed.get() + 1000 / 60) / SEND_FILL_MS);
+    if (!SEND_TEXT_STEADY) return { opacity: filled };
+    const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
+    const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
+    return { opacity: filled * (SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft) };
+  });
+  // Text that wraps the same in the bubble crossfades in place, however many lines it has. Text that
+  // wraps differently would show two layouts at once, so the bubble's lines replace the composer's in
+  // one frame. Lines the composer had scrolled slide to their place in the bubble as it opens, and both
+  // copies slide together.
+  const composerTextStyle = useAnimatedStyle(() => {
+    const wraps = wrap.get();
+    return {
+      opacity:
+        wraps === WRAP_DIFFERS ? (hasBubble.get() ? 0 : 1) : 1 - Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS),
+      width: origin.fieldWidth,
+      transform: [{ translateY: -origin.scroll * (1 - Math.min(1, Math.max(0, progress.get()))) }],
+    };
+  });
+  const bubbleTextStyle = useAnimatedStyle(() => {
+    const wraps = wrap.get();
+    return {
+      opacity: wraps === WRAP_DIFFERS ? 1 : wraps === WRAP_SAME ? Math.min(1, sinceBubble.get() / SEND_SHARPEN_MS) : 0,
+      width: row.get()?.width ?? origin.frame.width,
+      transform: [{ translateY: -origin.scroll * (1 - Math.min(1, Math.max(0, progress.get()))) }],
+    };
+  });
   if (image)
     return (
       <Animated.View style={[{ position: "absolute", borderCurve: "continuous", overflow: "hidden" }, photoStyle]}>
@@ -474,22 +541,20 @@ function FlyingGhost({
       style={[{ position: "absolute", borderRadius: 22, borderCurve: "circular", overflow: "hidden" }, frameStyle]}
     >
       <Animated.View className={fill.className} style={[fill.style, StyleSheet.absoluteFill, fillStyle]} />
-      <Animated.View
-        style={[
-          { position: "absolute", top: BUBBLE_PADDING_Y, left: BUBBLE_PADDING_X },
-          composerTextStyle,
-          bubble && rewraps ? HIDDEN : undefined,
-        ]}
-      >
-        <Text className="font-sans" style={{ fontSize: 16, lineHeight: 22, color: text.color }}>
-          {text.text}
-        </Text>
-      </Animated.View>
-      {bubble ? (
-        <Animated.View className="absolute top-0 left-0 px-4 py-3" style={bubbleTextStyle}>
-          {bubble.children}
+      <Animated.View style={[StyleSheet.absoluteFill, steadyStyle]}>
+        <Animated.View
+          style={[{ position: "absolute", top: BUBBLE_PADDING_Y, left: BUBBLE_PADDING_X }, composerTextStyle]}
+        >
+          <Text className="font-sans" style={{ fontSize: 16, lineHeight: 22, color: text.color }}>
+            {text.text}
+          </Text>
         </Animated.View>
-      ) : null}
+        {bubble ? (
+          <Animated.View className="absolute top-0 left-0 px-4 py-3" style={bubbleTextStyle}>
+            {bubble.children}
+          </Animated.View>
+        ) : null}
+      </Animated.View>
     </Animated.View>
   );
 }

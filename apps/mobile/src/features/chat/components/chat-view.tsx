@@ -737,10 +737,10 @@ export function ChatView({
       else motion.scrollToLatest();
       return;
     }
-    motion.leaveForLatest();
+    const ticket = motion.leaveForLatest();
     void showLatestMessages().then(
-      () => motion.returnToLatest(pin),
-      () => motion.stayForLatest(),
+      () => motion.returnToLatest(ticket, pin),
+      () => motion.stayForLatest(ticket),
     );
   };
   const liquidGlassAvailable = isLiquidGlassAvailable() && !reducedTransparency;

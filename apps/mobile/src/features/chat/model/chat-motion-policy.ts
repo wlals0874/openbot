@@ -1,0 +1,89 @@
+export type MotionRequest =
+  | { owner: "resize" | "growth" | "arrival" | "send" | "latest"; push: boolean }
+  | { owner: "anchor"; push: true; offset: number };
+
+const priority = { resize: 0, growth: 1, arrival: 2, send: 3, anchor: 4, latest: 5 };
+
+export function mergeMotion(current: MotionRequest | null, next: MotionRequest): MotionRequest {
+  "worklet";
+  if (!current) return next;
+  const winner = priority[current.owner] > priority[next.owner] ? current : next;
+  return winner.push || (!current.push && !next.push) ? winner : { ...winner, push: true };
+}
+
+export function motionTarget(request: MotionRequest, end: number, scroll: number) {
+  const target = request.owner === "anchor" ? request.offset : end;
+  if (!Number.isFinite(target) || !Number.isFinite(scroll)) return null;
+  return Math.max(0, target, request.owner === "anchor" || request.owner === "arrival" ? scroll : 0);
+}
+
+export function motionDriver(touch: boolean, keyboard: boolean, nativeEnd: boolean, owner: MotionRequest["owner"]) {
+  "worklet";
+  if (touch) return "touch";
+  if (keyboard) return "keyboard";
+  if (nativeEnd && owner !== "anchor" && owner !== "latest" && owner !== "send") return "native";
+  return "spring";
+}
+
+export function keyboardRideOffset(
+  from: { offset: number; obstruction: number; target: number },
+  obstruction: number,
+  end: number,
+  following: boolean,
+) {
+  "worklet";
+  const distance = from.target - from.obstruction;
+  if (
+    !Number.isFinite(from.offset) ||
+    !Number.isFinite(distance) ||
+    Math.abs(distance) < 1 ||
+    !Number.isFinite(end) ||
+    !Number.isFinite(obstruction)
+  )
+    return null;
+  const share = Math.min(1, Math.max(0, (obstruction - from.obstruction) / distance));
+  return following
+    ? from.offset + (end - from.offset) * share
+    : Math.min(end, Math.max(0, from.offset + obstruction - from.obstruction));
+}
+
+export function createMotionQueue(schedule: (run: () => void) => number, cancel: (id: number) => void) {
+  let frame: number | null = null;
+  let pending: MotionRequest | null = null;
+  let generation = 0;
+  let paused = false;
+  return {
+    generation: () => generation,
+    pause(active: MotionRequest | null) {
+      paused = true;
+      if (active) pending = pending ? mergeMotion(active, pending) : active;
+    },
+    resume() {
+      if (!paused) return null;
+      paused = false;
+      const request = pending;
+      pending = null;
+      return request;
+    },
+    invalidate() {
+      paused = false;
+      generation += 1;
+      if (frame !== null) cancel(frame);
+      frame = null;
+      pending = null;
+    },
+    request(next: MotionRequest, apply: (request: MotionRequest, epoch: number) => void) {
+      pending = mergeMotion(pending, next);
+      if (paused || frame !== null) return;
+      const epoch = generation;
+      frame = schedule(() => {
+        if (epoch !== generation) return;
+        frame = null;
+        if (paused) return;
+        const request = pending;
+        pending = null;
+        if (request) apply(request, epoch);
+      });
+    },
+  };
+}

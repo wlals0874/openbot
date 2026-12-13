@@ -20,6 +20,14 @@ import { isAndroid } from "@/shared/lib/platform";
 import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
 import {
+  createMotionQueue,
+  keyboardRideOffset,
+  type MotionRequest,
+  mergeMotion,
+  motionDriver,
+  motionTarget,
+} from "../model/chat-motion-policy";
+import {
   CHAT_EASE_IN_OUT,
   CHAT_EASE_OUT,
   CHAT_SPRING,
@@ -78,8 +86,6 @@ const LATEST_SWAP_IN_MS = 200;
 // The old rows come back if the latest ones have not arrived by then.
 const LATEST_SWAP_GIVE_UP_MS = 3000;
 
-type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
-
 export function useChatMotion(
   header: number,
   keyboardOffset: number,
@@ -137,14 +143,6 @@ export function useChatMotion(
     },
     [keyboardHeight, keyboardProgress, keyboardDismissed],
   );
-  useEffect(() => {
-    const subscription = Keyboard.addListener("keyboardDidHide", () => {
-      keyboardDismissed.set(true);
-      keyboardHeight.set(0);
-      keyboardProgress.set(0);
-    });
-    return () => subscription.remove();
-  }, [keyboardHeight, keyboardProgress, keyboardDismissed]);
   const composerStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -Math.max(0, keyboardHeight.get() - keyboardOffset) }],
   }));
@@ -203,8 +201,6 @@ export function useChatMotion(
     [following],
   );
   const [latestGeneration, setLatestGeneration] = useState(0);
-  const lastRequiredInputId = useRef(requiredInputId);
-  const requiredInputFrame = useRef<number | null>(null);
 
   const arrivalFrame = useRef<number | null>(null);
 
@@ -358,20 +354,8 @@ export function useChatMotion(
     const timer = setTimeout(() => setOpeningFollow(false), OPENING_FOLLOW_MS);
     return () => clearTimeout(timer);
   }, [openingFollow, ready, catchingUp]);
-  useLayoutEffect(() => {
-    if (requiredInputId !== lastRequiredInputId.current && requiredInputId && followLatest.current && shown.current) {
-      if (requiredInputFrame.current !== null) cancelAnimationFrame(requiredInputFrame.current);
-      requiredInputFrame.current = requestAnimationFrame(() => {
-        requiredInputFrame.current = null;
-        if (followLatest.current) void listRef.current?.scrollToEnd({ animated: !reducedMotion });
-      });
-    }
-    lastRequiredInputId.current = requiredInputId;
-  }, [requiredInputId, reducedMotion]);
   useEffect(
     () => () => {
-      if (requiredInputFrame.current !== null) cancelAnimationFrame(requiredInputFrame.current);
-
       if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     },
     [],
@@ -396,7 +380,50 @@ export function useChatMotion(
   // follow of ours would pull the list back to an end measured without the keyboard, so it waits
   // and catches up once the keyboard has settled.
   const keyboardMoving = useSharedValue(false);
-  const heldByKeyboard = useSharedValue(false);
+  const heldByKeyboard = useSharedValue<MotionRequest | null>(null);
+  const momentum = useSharedValue(false);
+  const activeRequest = useSharedValue<MotionRequest | null>(null);
+  const [touchActive, setTouchActive] = useState(false);
+  const followsEnd =
+    !touchActive && ((requiredInputId !== null && followingEnd) || (openingFollow && !holdOpening) || pinnedToLatest);
+  const nativeEnd = useRef(followsEnd);
+  nativeEnd.current = followsEnd;
+  const [queue] = useState(() => createMotionQueue(requestAnimationFrame, cancelAnimationFrame));
+  const revision = useSharedValue(0);
+  const serial = useSharedValue(0);
+  const layoutRevision = useRef(0);
+  const navigation = useRef(0);
+  const invalidate = useCallback(() => {
+    queue.invalidate();
+    revision.set(queue.generation());
+    layoutRevision.current += 1;
+    heldByKeyboard.set(null);
+    activeRequest.set(null);
+    if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
+    arrivalFrame.current = null;
+  }, [queue, revision, heldByKeyboard, activeRequest]);
+  useLayoutEffect(
+    () => () => {
+      navigation.current += 1;
+      invalidate();
+      cancelAnimation(position);
+      moving.set(false);
+    },
+    [invalidate, moving, position],
+  );
+  const getRevision = useCallback(
+    () =>
+      interrupted.get() ||
+      dragging.get() ||
+      momentum.get() ||
+      moving.get() ||
+      keyboardMoving.get() ||
+      pending.current ||
+      nativeEnd.current
+        ? -1
+        : layoutRevision.current,
+    [interrupted, dragging, momentum, moving, keyboardMoving],
+  );
   // While a push of ours runs, and for a moment after a send, the scroll view's own keyboard and
   // composer corrections are frozen: they start from where the list was a frame ago and pull it off
   // the push. A keyboard change in that time is followed here, frame by frame.
@@ -411,75 +438,6 @@ export function useChatMotion(
   );
   const growth = useRef(false);
   const sendUntil = useRef(0);
-  const moveTo = useCallback(
-    (target: number, spring: ChatSpring, send = false) => {
-      scheduleOnUI(() => {
-        "worklet";
-        if (interrupted.get() || dragging.get()) {
-          if (send) scheduleOnRN(releaseThinking);
-          return;
-        }
-        if (keyboardMoving.get()) {
-          heldByKeyboard.set(true);
-          scheduleOnRN(diag, "chat.move.held", { target: Math.round(target), by: "keyboard" });
-          if (send) scheduleOnRN(releaseThinking);
-          return;
-        }
-        const continuing = moving.get();
-        if (!continuing) position.set(scrollOffset.get());
-        if (Math.abs(target - position.get()) < 0.5) {
-          if (send) scheduleOnRN(releaseThinking);
-          return;
-        }
-        // Streaming retargets of the follow spring are frequent; only new moves and pushes are logged.
-        if (!continuing || spring === CHAT_SPRING.push)
-          scheduleOnRN(diag, "chat.move", {
-            from: Math.round(position.get()),
-            target: Math.round(target),
-            spring: spring === CHAT_SPRING.push ? "push" : "follow",
-            continuing,
-            send,
-          });
-        moving.set(true);
-        pushing.set(spring === CHAT_SPRING.push);
-        position.set(
-          withChatSpring(target, spring, reducedMotion, (finished) => {
-            if (!finished) return;
-            if (!interrupted.get()) scrollTo(scrollViewRef, 0, target, false);
-            moving.set(false);
-          }),
-        );
-      });
-    },
-    [
-      dragging,
-      heldByKeyboard,
-      interrupted,
-      keyboardMoving,
-      moving,
-      position,
-      pushing,
-      reducedMotion,
-      releaseThinking,
-      scrollOffset,
-      scrollViewRef,
-    ],
-  );
-  useAnimatedReaction(
-    () => (moving.get() && !interrupted.get() ? position.get() : null),
-    (y) => {
-      if (y !== null) scrollTo(scrollViewRef, 0, y, false);
-    },
-  );
-  const interrupt = useCallback(() => {
-    interrupted.set(true);
-    listRef.current?.cancelScroll();
-    cancelAnimation(position);
-    moving.set(false);
-    if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
-    arrivalFrame.current = null;
-  }, [interrupted, moving, position]);
-  const resumeTouch = useCallback(() => interrupted.set(false), [interrupted]);
   const endOffset = useCallback(() => {
     const m = measurements.current;
     return Math.max(
@@ -490,9 +448,179 @@ export function useChatMotion(
         keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
     );
   }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
-  const catchUpAfterKeyboard = useCallback(() => {
-    if (shown.current && followLatest.current && !pending.current) moveTo(endOffset(), CHAT_SPRING.follow);
-  }, [moveTo, endOffset]);
+  const applyMotion = useCallback(
+    (request: MotionRequest, epoch: number) => {
+      const send = request.owner === "send";
+      if (send) setSendLanding(false);
+      if (!followLatest.current && request.owner !== "anchor") return;
+      const target = motionTarget(request, endOffset(), scrollOffset.get());
+      if (target === null) return;
+      const native = nativeEnd.current;
+      scheduleOnUI(() => {
+        "worklet";
+        if (revision.get() !== epoch) return;
+        const driver = motionDriver(
+          interrupted.get() || dragging.get() || momentum.get(),
+          keyboardMoving.get(),
+          native,
+          request.owner,
+        );
+        if (driver === "keyboard") {
+          heldByKeyboard.set(mergeMotion(heldByKeyboard.get(), request));
+          scheduleOnRN(diag, "chat.move.held", { target: Math.round(target), by: driver });
+          return;
+        }
+        if (driver !== "spring") return;
+        const continuing = moving.get();
+        if (!continuing) position.set(scrollOffset.get());
+        const id = serial.get() + 1;
+        serial.set(id);
+        if (Math.abs(target - position.get()) < 0.5) {
+          if (continuing) cancelAnimation(position);
+          activeRequest.set(null);
+          moving.set(false);
+          return;
+        }
+        const push = request.push || (continuing && pushing.get());
+        if (!continuing || request.push)
+          scheduleOnRN(diag, "chat.move", {
+            from: Math.round(position.get()),
+            target: Math.round(target),
+            spring: push ? "push" : "follow",
+            continuing,
+            send,
+            owner: request.owner,
+          });
+        activeRequest.set(request);
+        moving.set(true);
+        pushing.set(push);
+        position.set(
+          withChatSpring(target, push ? CHAT_SPRING.push : CHAT_SPRING.follow, reducedMotion, (finished) => {
+            if (!finished || serial.get() !== id) return;
+            activeRequest.set(null);
+            moving.set(false);
+            if (
+              revision.get() === epoch &&
+              !interrupted.get() &&
+              !dragging.get() &&
+              !momentum.get() &&
+              !keyboardMoving.get()
+            )
+              scrollTo(scrollViewRef, 0, target, false);
+          }),
+        );
+      });
+    },
+    [
+      endOffset,
+      scrollOffset,
+      revision,
+      interrupted,
+      dragging,
+      momentum,
+      keyboardMoving,
+      heldByKeyboard,
+      activeRequest,
+      moving,
+      position,
+      serial,
+      pushing,
+      reducedMotion,
+      scrollViewRef,
+    ],
+  );
+  const moveTo = useCallback(
+    (request: MotionRequest) => {
+      layoutRevision.current += 1;
+      queue.request(request, applyMotion);
+    },
+    [queue, applyMotion],
+  );
+  useAnimatedReaction(
+    () =>
+      moving.get() && !interrupted.get() && !dragging.get() && !momentum.get() && !keyboardMoving.get()
+        ? position.get()
+        : null,
+    (y) => {
+      if (y !== null) scrollTo(scrollViewRef, 0, y, false);
+    },
+  );
+  const interrupt = useCallback(
+    (tap = false) => {
+      navigation.current += 1;
+      if (tap) {
+        if (interrupted.get()) invalidate();
+        layoutRevision.current += 1;
+        queue.pause(heldByKeyboard.get() ?? activeRequest.get());
+        heldByKeyboard.set(null);
+        activeRequest.set(null);
+      } else invalidate();
+      interrupted.set(true);
+      keyboardRide.set(false);
+      listRef.current?.cancelScroll();
+      cancelAnimation(position);
+      moving.set(false);
+    },
+    [invalidate, interrupted, keyboardRide, moving, position, queue, heldByKeyboard, activeRequest],
+  );
+  const resumeAfterTap = useRef(false);
+  const touchStart = useCallback(() => {
+    resumeAfterTap.current =
+      followLatest.current && (moving.get() || heldByKeyboard.get() !== null || sendPinned.current);
+    setSendLanding(false);
+    setTouchActive(true);
+    momentum.set(false);
+    interrupt(true);
+  }, [interrupt, momentum, moving, heldByKeyboard]);
+  const resumeTouch = useCallback(() => {
+    interrupted.set(false);
+    setTouchActive(false);
+  }, [interrupted]);
+  const touchEnd = useCallback(() => {
+    resumeTouch();
+    const held = queue.resume();
+    if (held && !dragging.get() && !momentum.get() && !pending.current) moveTo(held);
+    else if (resumeAfterTap.current && !dragging.get() && !momentum.get() && followLatest.current && !pending.current)
+      moveTo({ owner: "resize", push: false });
+    resumeAfterTap.current = false;
+  }, [resumeTouch, dragging, momentum, moveTo, queue]);
+  const previousInputId = useRef(requiredInputId);
+  useLayoutEffect(() => {
+    const changed = previousInputId.current !== requiredInputId;
+    previousInputId.current = requiredInputId;
+    if (changed && requiredInputId && followLatest.current && shown.current && !pending.current)
+      moveTo({ owner: "latest", push: true });
+  }, [requiredInputId, moveTo]);
+  const catchUpAfterKeyboard = useCallback(
+    (epoch: number, held: MotionRequest | null) => {
+      if (queue.generation() !== epoch || !shown.current || pending.current) return;
+      if (held?.owner === "anchor" || followLatest.current) moveTo(held ?? { owner: "resize", push: false });
+    },
+    [queue, moveTo],
+  );
+  const finishKeyboard = useCallback(() => {
+    "worklet";
+    const rode = keyboardRide.get();
+    keyboardRide.set(false);
+    if (!keyboardMoving.get()) return;
+    keyboardMoving.set(false);
+    const held = heldByKeyboard.get();
+    heldByKeyboard.set(null);
+    if ((!held && !rode) || interrupted.get() || dragging.get() || momentum.get()) return;
+    scheduleOnRN(catchUpAfterKeyboard, revision.get(), held);
+  }, [keyboardRide, keyboardMoving, heldByKeyboard, interrupted, dragging, momentum, catchUpAfterKeyboard, revision]);
+  useEffect(() => {
+    const subscription = Keyboard.addListener("keyboardDidHide", () => {
+      scheduleOnUI(() => {
+        "worklet";
+        keyboardDismissed.set(true);
+        keyboardHeight.set(0);
+        keyboardProgress.set(0);
+        finishKeyboard();
+      });
+    });
+    return () => subscription.remove();
+  }, [keyboardDismissed, keyboardHeight, keyboardProgress, finishKeyboard]);
   useKeyboardHandler(
     {
       onStart: (event) => {
@@ -516,40 +644,28 @@ export function useChatMotion(
         if (!moving.get()) return;
         cancelAnimation(position);
         moving.set(false);
-        heldByKeyboard.set(true);
+        heldByKeyboard.set(activeRequest.get() ?? { owner: "resize", push: pushing.get() });
+        activeRequest.set(null);
       },
       onMove: (event) => {
         "worklet";
-        if (!keyboardRide.get() || dragging.get()) return;
+        if (!keyboardRide.get() || dragging.get() || interrupted.get() || momentum.get()) return;
         const obstruction = Math.max(0, event.height - keyboardOffset);
         const end = Math.max(0, content.get() - viewport.get() + composerHeight.get() + obstruction);
-        const from = rideFrom.get();
-        // Following, the list reaches the end on the keyboard's own curve, from where it was when the
-        // keyboard started, rather than jumping to it on the first frame: a push the keyboard cut
-        // short, such as a long message's, would otherwise cover hundreds of points in one frame.
-        const share = Math.min(1, Math.max(0, (obstruction - from.obstruction) / (from.target - from.obstruction)));
-        const y = following.get()
-          ? from.offset + (end - from.offset) * share
-          : Math.min(end, Math.max(0, from.offset + obstruction - from.obstruction));
-        scrollTo(scrollViewRef, 0, y, false);
+        const y = keyboardRideOffset(rideFrom.get(), obstruction, end, following.get());
+        if (y !== null) scrollTo(scrollViewRef, 0, y, false);
       },
-      onEnd: () => {
-        "worklet";
-        const rode = keyboardRide.get();
-        keyboardRide.set(false);
-        if (!keyboardMoving.get()) return;
-        keyboardMoving.set(false);
-        if (!heldByKeyboard.get() && !rode) return;
-        heldByKeyboard.set(false);
-        scheduleOnRN(catchUpAfterKeyboard);
-      },
+      onEnd: finishKeyboard,
     },
     [
       keyboardMoving,
+      interrupted,
+      momentum,
+      finishKeyboard,
       heldByKeyboard,
+      activeRequest,
       moving,
       position,
-      catchUpAfterKeyboard,
       liftFrozen,
       sendHold,
       keyboardRide,
@@ -585,9 +701,9 @@ export function useChatMotion(
         arrivalFrame.current !== null
       )
         return;
-      moveTo(endOffset(), Date.now() < sendUntil.current ? CHAT_SPRING.push : CHAT_SPRING.follow);
+      moveTo({ owner: "growth", push: Date.now() < sendUntil.current });
     },
-    [content, endOffset, moveTo],
+    [content, moveTo],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -639,7 +755,7 @@ export function useChatMotion(
       // With the scroll view's correction frozen, a running push, or a list resting after a send, takes
       // the new height into its own curve: one move, not a jump and a push.
       if (shown.current && followLatest.current && !pending.current && (moving.get() || liftFrozen.get()))
-        moveTo(endOffset(), CHAT_SPRING.push);
+        moveTo({ owner: "resize", push: step });
     },
     [
       composerHeight,
@@ -651,7 +767,6 @@ export function useChatMotion(
       moving,
       liftFrozen,
       moveTo,
-      endOffset,
     ],
   );
   useLayoutEffect(() => {
@@ -670,13 +785,13 @@ export function useChatMotion(
       releaseThinking();
     }, THINKING_JOIN_MS);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
-    arrivalFrame.current = requestAnimationFrame(() => {
-      arrivalFrame.current = null;
-      if (followLatest.current) moveTo(endOffset(), CHAT_SPRING.push, true);
-      else releaseThinking();
+    arrivalFrame.current = null;
+    if (followLatest.current) moveTo({ owner: "send", push: true });
+    else {
+      releaseThinking();
       setSendLanding(false);
-    });
-  }, [lastUserId, moveTo, endOffset, reveal, releaseThinking]);
+    }
+  }, [lastUserId, moveTo, reveal, releaseThinking]);
   useEffect(
     () => () => {
       if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
@@ -825,8 +940,12 @@ export function useChatMotion(
     },
     [swapping, swapShift, swapOpacity],
   );
+  useLayoutEffect(() => {
+    if (touchActive && swapPending.current) swapIn(swapShift.get());
+  }, [touchActive, swapIn, swapShift]);
   const leaveForLatest = useCallback(() => {
-    if (reducedMotion || !shown.current) return;
+    const ticket = ++navigation.current;
+    if (reducedMotion || !shown.current) return ticket;
     swapPending.current = true;
     swapping.set(true);
     const out = { duration: LATEST_SWAP_OUT_MS, easing: CHAT_EASE_IN_OUT, reduceMotion: ReduceMotion.System };
@@ -834,6 +953,7 @@ export function useChatMotion(
     swapShift.set(withTiming(-LATEST_SWAP_SHIFT, out));
     if (swapTimer.current !== null) clearTimeout(swapTimer.current);
     swapTimer.current = setTimeout(() => swapIn(swapShift.get()), LATEST_SWAP_GIVE_UP_MS);
+    return ticket;
   }, [reducedMotion, swapping, swapOpacity, swapShift, swapIn]);
   // The latest rows come in once the new list sits at its end, never on a frame of the old one.
   useLayoutEffect(() => {
@@ -850,9 +970,12 @@ export function useChatMotion(
       else swapFrame.current = requestAnimationFrame(land);
     });
   }, [latestGeneration, swapIn]);
-  const stayForLatest = useCallback(() => {
-    if (swapPending.current) swapIn(swapShift.get());
-  }, [swapIn, swapShift]);
+  const stayForLatest = useCallback(
+    (ticket: number) => {
+      if (ticket === navigation.current && swapPending.current) swapIn(swapShift.get());
+    },
+    [swapIn, swapShift],
+  );
   useEffect(
     () => () => {
       if (swapTimer.current !== null) clearTimeout(swapTimer.current);
@@ -862,6 +985,10 @@ export function useChatMotion(
   );
   const sendHoldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const beginSend = useCallback(() => {
+    invalidate();
+    momentum.set(false);
+    if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
+    thinkingJoin.current = null;
     sendPinned.current = true;
     setOpeningFollow(false);
     setPinnedToLatest(false);
@@ -887,7 +1014,7 @@ export function useChatMotion(
       sendHoldTimer.current = null;
       sendHold.set(false);
     }, SEND_LIFT_HOLD_MS);
-  }, [endOffset, interrupted, keyboardHeight, scrollOffset, setFollowing, sendHold]);
+  }, [invalidate, momentum, endOffset, interrupted, keyboardHeight, scrollOffset, setFollowing, sendHold]);
   useEffect(
     () => () => {
       if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
@@ -903,6 +1030,7 @@ export function useChatMotion(
     if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
     sendHoldTimer.current = null;
     sendHold.set(false);
+    sendPinned.current = false;
     pending.current = null;
     growth.current = false;
     setSendSettling(false);
@@ -936,8 +1064,9 @@ export function useChatMotion(
     },
     [keyboardHeight, keyboardOffset, keyboardDismissed, setFollowing],
   );
-  const drags = useRef(0);
+
   const onScrollBeginDrag = useCallback(() => {
+    resumeAfterTap.current = false;
     dragFrom.current = { offset: scrollOffset.get(), following: followLatest.current };
     diag("chat.drag", {
       offset: Math.round(scrollOffset.get()),
@@ -945,15 +1074,16 @@ export function useChatMotion(
       moving: moving.get(),
     });
     interrupt();
-    drags.current += 1;
+    momentum.set(false);
     dragging.set(true);
     setOpeningFollow(false);
     leaveLatest();
     reveal();
     cancelSend();
-  }, [interrupt, leaveLatest, reveal, cancelSend, dragging, moving, scrollOffset]);
+  }, [interrupt, leaveLatest, reveal, cancelSend, dragging, momentum, moving, scrollOffset]);
   const openAt = useCallback(
-    async (rowId: string, unread = false, place?: number): Promise<void> => {
+    async (rowId: string, unread = false, place?: number): Promise<boolean> => {
+      if (dragging.get() || momentum.get() || touchActive) return false;
       interrupt();
       setOpeningFollow(false);
       setPinnedToLatest(false);
@@ -961,13 +1091,13 @@ export function useChatMotion(
       sendPinned.current = false;
       if (unread) setFollowing(false);
       else leaveLatest();
-      const startDrags = drags.current;
+      const epoch = queue.generation();
       let viewOffset = place ?? header + FOCUS_GAP;
       let shown: number | null = null;
       try {
         for (let attempt = 0; attempt < FOCUS_PLACE_ATTEMPTS; attempt += 1) {
           const list = listRef.current;
-          if (!list || drags.current !== startDrags) break;
+          if (!list || queue.generation() !== epoch) break;
           const index = list.getState().indexByKey(rowId);
           if (index === undefined) {
             await afterLayout();
@@ -975,8 +1105,8 @@ export function useChatMotion(
           }
           await list.scrollToIndex({ index, viewOffset, animated: false });
           await afterLayout();
-          const state = listRef.current?.getState();
-          if (!state) break;
+          if (queue.generation() !== epoch || listRef.current !== list) break;
+          const state = list.getState();
           const resolved = state.indexByKey(rowId);
           if (resolved === undefined) continue;
           // Steer by where the row is laid out once measured, not by an estimate or a moving view.
@@ -997,29 +1127,45 @@ export function useChatMotion(
         // open at the end, with the line in view, and the list keeps following it.
         const list = listRef.current;
         const state = unread ? list?.getState() : undefined;
-        if (list && state && drags.current === startDrags && state.scroll >= endOffset() - END_SLACK) {
+        if (list && state && queue.generation() === epoch && state.scroll >= endOffset() - END_SLACK) {
           await list.scrollToOffset({ offset: endOffset(), animated: false });
           await afterLayout();
         }
       } catch {}
+      if (queue.generation() !== epoch) return false;
       diag("chat.openAt", {
         row: rowId.slice(0, 8),
         unread,
         place: place === undefined ? null : Math.round(place),
         landed: shown === null ? null : Math.round(shown),
-        dragged: drags.current !== startDrags,
       });
       reveal();
-      const state = unread && drags.current === startDrags ? listRef.current?.getState() : undefined;
+      resumeTouch();
+      const state = unread ? listRef.current?.getState() : undefined;
       if (state) {
-        resumeTouch();
         followFrom(state.scroll);
       }
+      return true;
     },
-    [interrupt, resumeTouch, leaveLatest, header, reveal, followFrom, setFollowing, endOffset],
+    [
+      dragging,
+      momentum,
+      touchActive,
+      queue,
+      interrupt,
+      resumeTouch,
+      leaveLatest,
+      header,
+      reveal,
+      followFrom,
+      setFollowing,
+      endOffset,
+    ],
   );
   const returnToLatest = useCallback(
-    (pin = false) => {
+    (ticket: number, pin = false) => {
+      if (ticket !== navigation.current) return;
+      invalidate();
       interrupted.set(false);
       growth.current = pin;
       diag("chat.returnToLatest", { pin });
@@ -1027,22 +1173,44 @@ export function useChatMotion(
       setPinnedToLatest(pin);
       setLatestGeneration((generation) => generation + 1);
     },
-    [interrupted, setFollowing],
+    [invalidate, interrupted, setFollowing],
   );
   const onScrollEndDrag = useCallback(
     (event: { nativeEvent: Pick<NativeScrollEvent, "contentOffset"> }) => {
       resumeTouch();
+      momentum.set(false);
       dragging.set(false);
       followFrom(event.nativeEvent.contentOffset.y);
     },
-    [resumeTouch, followFrom, dragging],
+    [resumeTouch, followFrom, dragging, momentum],
   );
+  const beginMomentum = useCallback(() => {
+    invalidate();
+    momentum.set(true);
+    keyboardRide.set(false);
+    cancelAnimation(position);
+    moving.set(false);
+  }, [invalidate, keyboardRide, momentum, moving, position]);
+  const endMomentum = useCallback(() => momentum.set(false), [momentum]);
+  const resetRoom = useCallback(() => {
+    interrupt();
+    cancelSend();
+    dragging.set(false);
+    momentum.set(false);
+    sendPinned.current = false;
+    resumeAfterTap.current = false;
+    dragFrom.current = null;
+    resumeTouch();
+  }, [interrupt, cancelSend, dragging, momentum, resumeTouch]);
   const scrollToLatest = useCallback(() => {
+    navigation.current += 1;
+    invalidate();
+    momentum.set(false);
     resumeTouch();
     growth.current = true;
     setFollowing(true);
-    void listRef.current?.scrollToEnd({ animated: !reducedMotion });
-  }, [reducedMotion, resumeTouch, setFollowing]);
+    moveTo({ owner: "latest", push: true });
+  }, [invalidate, momentum, moveTo, resumeTouch, setFollowing]);
   const pinToLatest = useCallback(() => {
     setPinnedToLatest(false);
     scrollToLatest();
@@ -1056,13 +1224,13 @@ export function useChatMotion(
       if (arrivalFrame.current !== null) return;
       const following = atLatestNow.current || growth.current || sendPinned.current;
       if (!shown.current || pending.current || !followLatest.current || !following) return;
-      const startDrags = drags.current;
+      const epoch = queue.generation();
       let frames = 0;
       arrivalFrame.current = requestAnimationFrame(function place() {
         arrivalFrame.current = null;
         const list = listRef.current;
         const state = list?.getState();
-        if (!list || !state || pending.current || !followLatest.current || drags.current !== startDrags) return;
+        if (!list || !state || pending.current || !followLatest.current || queue.generation() !== epoch) return;
         const index = state.indexByKey(firstNewId);
         if (index === undefined) {
           if (++frames < ARRIVAL_MEASURE_FRAMES) arrivalFrame.current = requestAnimationFrame(place);
@@ -1112,7 +1280,7 @@ export function useChatMotion(
           diag("chat.arrival", { mode: "end", scroll: Math.round(state.scroll), end: Math.round(endOffset()), frames });
           growth.current = true;
           batchOverflow.set(false);
-          moveTo(Math.max(state.scroll, endOffset()), CHAT_SPRING.push);
+          moveTo({ owner: "arrival", push: true });
           return;
         }
         const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, top);
@@ -1136,10 +1304,10 @@ export function useChatMotion(
           leaveLatest();
         }
         // A reply moves the list on the send's curve, whether it comes alone or in a batch.
-        moveTo(Math.max(state.scroll, target), CHAT_SPRING.push);
+        moveTo({ owner: "anchor", push: true, offset: target });
       });
     },
-    [batchOverflow, header, moveTo, endOffset, leaveLatest, keyboardDismissed, keyboardHeight, keyboardOffset],
+    [queue, batchOverflow, header, moveTo, endOffset, leaveLatest, keyboardDismissed, keyboardHeight, keyboardOffset],
   );
 
   return useMemo(
@@ -1166,15 +1334,19 @@ export function useChatMotion(
       // The list rises and falls with the keyboard wherever it stands, like iMessage: the line above
       // the composer stays above it. Near an edge it moves only as far as the content allows.
       keyboardLiftBehavior: "always" as const,
-      followsEnd: (requiredInputId !== null && followingEnd) || (openingFollow && !holdOpening) || pinnedToLatest,
+      followsEnd,
       scrollOffset,
       moving,
       dragging,
       atEnd,
       historyStyle,
       scrollViewRef,
-      interrupt,
-      resumeTouch,
+      touchStart,
+      getRevision,
+      beginMomentum,
+      endMomentum,
+      resetRoom,
+      touchEnd,
       onListReady,
 
       onViewportLayout,
@@ -1213,18 +1385,19 @@ export function useChatMotion(
       composerStyle,
       keyboardHeight,
       keyboardProgress,
-      followingEnd,
-      requiredInputId,
-      openingFollow,
-      pinnedToLatest,
+      followsEnd,
       scrollOffset,
       moving,
       dragging,
       atEnd,
       historyStyle,
       scrollViewRef,
-      interrupt,
-      resumeTouch,
+      touchStart,
+      getRevision,
+      beginMomentum,
+      endMomentum,
+      resetRoom,
+      touchEnd,
       onListReady,
 
       onViewportLayout,

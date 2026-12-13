@@ -2029,10 +2029,17 @@ export const ChatMessageList = memo(function ChatMessageList({
         : -1
       : chatRowIndex(rows, focusMessageId);
   const canLoadOlder = online && hasOlder && !olderLoading;
-  useFoldScrollAnchor(motion.listRef);
   const [placedFocus, setPlacedFocus] = useState<string | null>(null);
+  const lastRoom = useRef(conversationKey);
+  useLayoutEffect(() => {
+    if (lastRoom.current === conversationKey) return;
+    lastRoom.current = conversationKey;
+    motion.resetRoom();
+    setPlacedFocus(null);
+  }, [conversationKey, motion.resetRoom]);
+  useFoldScrollAnchor(motion.listRef, motion.getRevision);
   const focusId = historyState === "ready" && focusIndex >= 0 ? (rows[focusIndex]?.id ?? null) : null;
-  const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced, focusOffset });
+  const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced, focusOffset, focusId, conversationKey });
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const [highlightShown] = useState(() => new Set<string>());
   const highlightColor = String(useCSSVariable("--openbot-accent"));
@@ -2044,11 +2051,14 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (!focusId || !motion.listPlaced || placedFocus === focusId) return;
     setPlacedFocus(focusId);
     const offset = focusUnread ? null : focusHandlers.current.focusOffset;
-    void focusHandlers.current.openAt(focusId, focusUnread, offset ?? undefined).then(() => {
-      if (!focusUnread && offset === null) setHighlightedRowId(focusId);
-      focusHandlers.current.onFocusPlaced?.();
+    const placed = focusHandlers.current.onFocusPlaced;
+    void focusHandlers.current.openAt(focusId, focusUnread, offset ?? undefined).then((completed) => {
+      if (focusHandlers.current.focusId !== focusId || focusHandlers.current.conversationKey !== conversationKey)
+        return;
+      if (completed && !focusUnread && offset === null) setHighlightedRowId(focusId);
+      placed?.();
     });
-  }, [focusId, focusUnread, motion.listPlaced, motion.userScrolled, placedFocus, focusHandlers]);
+  }, [conversationKey, focusId, focusUnread, motion.listPlaced, motion.userScrolled, placedFocus, focusHandlers]);
   const unreadRowMissing = focusUnread && Boolean(focusMessageId) && historyState === "ready" && focusIndex < 0;
   const shownWithoutUnread = focusUnread && !online && !focusId && motion.historyVisible && placedFocus === null;
   useEffect(() => {
@@ -2660,13 +2670,17 @@ export const ChatMessageList = memo(function ChatMessageList({
     [followScrollEnd, placeKey, listRef, header, listRows],
   );
   // A programmatic scroll may also emit momentum-end. Only a drag may change follow intent.
+  const onMomentumBegin = useCallback(() => {
+    if (dragged.current) motion.beginMomentum();
+  }, [motion.beginMomentum]);
   const onMomentumEnd = useCallback(
     (event: { nativeEvent: NativeScrollEvent }) => {
+      motion.endMomentum();
       if (!dragged.current) return;
       dragged.current = false;
       onScrollEndDrag(event);
     },
-    [onScrollEndDrag],
+    [onScrollEndDrag, motion.endMomentum],
   );
   const followArrival = motion.followArrival;
   const firstRowId = useLatest(listRows[0]?.id);
@@ -2754,6 +2768,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         onLayout={onViewportLayout}
         onScrollBeginDrag={onScrollBeginDrag}
         onScrollEndDrag={onScrollEndDrag}
+        onMomentumScrollBegin={onMomentumBegin}
         onMomentumScrollEnd={onMomentumEnd}
         showsVerticalScrollIndicator={false}
         ListHeaderComponent={LIST_HEADER}
@@ -2785,6 +2800,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       onViewportLayout,
       onScrollBeginDrag,
       onScrollEndDrag,
+      onMomentumBegin,
       onMomentumEnd,
     ],
   );
@@ -2878,14 +2894,14 @@ export const ChatMessageList = memo(function ChatMessageList({
   const body = (
     <Animated.View
       onTouchStart={(event) => {
-        motion.interrupt();
+        motion.touchStart();
         if (selectingMessageId) onTouchStart(event);
       }}
       onTouchEnd={(event) => {
-        motion.resumeTouch();
+        motion.touchEnd();
         if (selectingMessageId) onTouchEnd(event);
       }}
-      onTouchCancel={motion.resumeTouch}
+      onTouchCancel={motion.touchEnd}
       style={[{ flex: 1 }, historyState === "ready" ? motion.historyStyle : undefined, pullStyle]}
       accessibilityElementsHidden={accessibilityHidden || (historyState === "ready" && !motion.historyVisible)}
       importantForAccessibility={

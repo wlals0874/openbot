@@ -17,12 +17,33 @@ export function motionTarget(request: MotionRequest, end: number, scroll: number
   return Math.max(0, target, request.owner === "anchor" || request.owner === "arrival" ? scroll : 0);
 }
 
-export function motionDriver(touch: boolean, keyboard: boolean, nativeEnd: boolean, owner: MotionRequest["owner"]) {
+export function motionDriver(
+  touch: boolean,
+  keyboard: boolean,
+  followsEnd: boolean,
+  owner: MotionRequest["owner"],
+  moving: boolean,
+) {
   "worklet";
   if (touch) return "touch";
   if (keyboard) return "keyboard";
-  if (nativeEnd && owner !== "anchor" && owner !== "latest" && owner !== "send") return "native";
+  if (followsEnd && !moving && (owner === "resize" || owner === "growth" || owner === "arrival")) return "place";
   return "spring";
+}
+
+export function liftFreeze(state: {
+  moving: boolean;
+  pushing: boolean;
+  sendHold: boolean;
+  keyboardRide: boolean;
+  insetHold: boolean;
+}) {
+  "worklet";
+  return (state.moving && state.pushing) || state.sendHold || state.keyboardRide || state.insetHold;
+}
+
+export function libraryFollowsEnd(followsEnd: boolean, visible: boolean) {
+  return followsEnd && !visible;
 }
 
 export function keyboardRideOffset(

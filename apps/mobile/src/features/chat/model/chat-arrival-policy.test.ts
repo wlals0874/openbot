@@ -171,8 +171,8 @@ describe("chat motion arbitration", () => {
         expect(frames).toHaveLength(1);
         frames[0]?.();
         expect(applied).toEqual([send]);
-        expect(motionDriver(true, true, false, send.owner)).toBe("touch");
-        expect(motionDriver(false, true, false, send.owner)).toBe("keyboard");
+        expect(motionDriver(true, true, false, send.owner, false)).toBe("touch");
+        expect(motionDriver(false, true, false, send.owner, false)).toBe("keyboard");
       }
     }
   });
@@ -234,8 +234,10 @@ describe("chat motion arbitration", () => {
     expect(motionTarget(anchor, 1100, 600)).toBe(800);
     expect(motionTarget(anchor, 1100, 850)).toBe(850);
     expect(motionTarget(send, Number.NaN, 600)).toBeNull();
-    expect(motionDriver(false, false, true, "growth")).toBe("native");
-    expect(motionDriver(false, false, false, "growth")).toBe("spring");
+    expect(motionDriver(false, false, true, "growth", false)).toBe("place");
+    expect(motionDriver(false, false, true, "growth", true)).toBe("spring");
+    expect(motionDriver(false, false, true, "send", false)).toBe("spring");
+    expect(motionDriver(false, false, false, "growth", false)).toBe("spring");
   });
 
   it("rides partial keyboard changes from the actual offset and ignores a repeated height", () => {
@@ -253,8 +255,8 @@ describe("keyboard handoff", () => {
   it("keeps the push through deferred resizes until the keyboard rests", () => {
     const held = mergeMotion({ owner: "send", push: true }, { owner: "resize", push: false });
     expect(held).toEqual({ owner: "send", push: true });
-    expect(motionDriver(false, true, false, held.owner)).toBe("keyboard");
-    expect(motionDriver(false, false, false, held.owner)).toBe("spring");
+    expect(motionDriver(false, true, false, held.owner, false)).toBe("keyboard");
+    expect(motionDriver(false, false, false, held.owner, false)).toBe("spring");
     expect(motionTarget(held, 730, 200)).toBe(730);
   });
   it("keeps the latest reading anchor instead of snapping to a stale end", () => {

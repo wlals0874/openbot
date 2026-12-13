@@ -44,6 +44,7 @@ import { chatContentIsVisible } from "../model/chat-layout";
 import {
   createMotionQueue,
   keyboardRideOffset,
+  liftFreeze,
   type MotionRequest,
   mergeMotion,
   motionDriver,
@@ -414,10 +415,12 @@ export function useChatMotion(
     [],
   );
 
+  const placeAfterLayout = useRef(() => {});
   const onViewportLayout = useCallback(
     (event: Pick<LayoutChangeEvent, "nativeEvent">) => {
       measurements.current.viewport = event.nativeEvent.layout.height;
       viewport.set(event.nativeEvent.layout.height);
+      placeAfterLayout.current();
     },
     [viewport],
   );
@@ -525,7 +528,14 @@ export function useChatMotion(
     },
   );
   useAnimatedReaction(
-    () => (moving.get() && pushing.get()) || sendHold.get() || keyboardRide.get() || insetHold.get(),
+    () =>
+      liftFreeze({
+        moving: moving.get(),
+        pushing: pushing.get(),
+        sendHold: sendHold.get(),
+        keyboardRide: keyboardRide.get(),
+        insetHold: insetHold.get(),
+      }),
     (frozen) => liftFrozen.set(frozen),
   );
   const growth = useRef(false);
@@ -556,10 +566,15 @@ export function useChatMotion(
           keyboardMoving.get(),
           native,
           request.owner,
+          moving.get(),
         );
         if (driver === "keyboard") {
           heldByKeyboard.set(mergeMotion(heldByKeyboard.get(), request));
           scheduleOnRN(diag, "chat.move.held", { target: Math.round(target), by: driver });
+          return;
+        }
+        if (driver === "place") {
+          scrollTo(scrollViewRef, 0, target, false);
           return;
         }
         if (driver !== "spring") return;
@@ -586,6 +601,15 @@ export function useChatMotion(
         activeRequest.set(request);
         moving.set(true);
         pushing.set(push);
+        liftFrozen.set(
+          liftFreeze({
+            moving: true,
+            pushing: push,
+            sendHold: sendHold.get(),
+            keyboardRide: keyboardRide.get(),
+            insetHold: insetHold.get(),
+          }),
+        );
         position.set(
           withChatSpring(target, push ? CHAT_SPRING.push : CHAT_SPRING.follow, reducedMotion, (finished) => {
             if (!finished || serial.get() !== id) return;
@@ -617,6 +641,10 @@ export function useChatMotion(
       position,
       serial,
       pushing,
+      liftFrozen,
+      sendHold,
+      keyboardRide,
+      insetHold,
       reducedMotion,
       scrollViewRef,
     ],
@@ -628,6 +656,9 @@ export function useChatMotion(
     },
     [queue, applyMotion],
   );
+  placeAfterLayout.current = () => {
+    if (shown.current && !pending.current && nativeEnd.current) moveTo({ owner: "resize", push: false });
+  };
   useAnimatedReaction(
     () =>
       moving.get() && !interrupted.get() && !dragging.get() && !momentum.get() && !keyboardMoving.get()
@@ -947,6 +978,10 @@ export function useChatMotion(
       // on the first change of the content, which can be the composer or a row far above. When they
       // fit after all and the person hasn't moved the list, it goes on to the end.
       if (recheckArrival()) return;
+      if (nativeEnd.current && (!(growth.current || sendPinned.current) || height <= previous)) {
+        moveTo({ owner: "growth", push: false });
+        return;
+      }
       if (!followLatest.current || !(growth.current || sendPinned.current) || height <= previous) return;
       // A reply that grows past the room stops with its first line under the header.
       const stop = readingStop(endOffset());

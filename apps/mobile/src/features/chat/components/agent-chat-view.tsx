@@ -33,6 +33,7 @@ import { sameAgentsApartFromMessage } from "@/features/workspace/model/directory
 import { shownPromptSuggestion } from "@/features/workspace/model/prompt-suggestions";
 import { showsOnline } from "@/features/workspace/model/server-status";
 import { hostAwaitsQuestion } from "@/features/workspace/model/thread-waits";
+import { diag } from "@/shared/lib/diag-log";
 import { currentText, useText } from "@/shared/lib/text";
 import { useAppForeground } from "@/shared/lib/use-app-foreground";
 import {
@@ -44,7 +45,15 @@ import {
   withFailureReasons,
   withQuestionContext,
 } from "../model/chat-messages";
-import { chatPlace, chatPlaceKey } from "../model/chat-scroll-memory";
+import {
+  type ChatOpening,
+  chatOpening,
+  chatPlace,
+  chatPlaceKey,
+  lastChatMessageId,
+  placeIsCurrent,
+  placeVerdict,
+} from "../model/chat-scroll-memory";
 import { requestComposerFocus, requestComposerText } from "../model/composer-requests";
 import { messageActionsOpen } from "../model/message-actions-sheet";
 import { useAgentMentionReferences } from "../model/use-agent-mention-references";
@@ -238,14 +247,22 @@ export function MobileChatView({
   const [historyLoadFailed, setHistoryLoadFailed] = useState(false);
   const [catchingUp, setCatchingUp] = useState(false);
   const placeKey = chatPlaceKey(agent.serverId, agent.id);
-  const [focus, setFocus] = useState<{ messageId: string; loaded: boolean; unread: boolean; offset?: number } | null>(
-    () => {
-      if (focusMessageId) return { messageId: focusMessageId, loaded: false, unread: false };
-      if (firstUnreadMessageId) return { messageId: firstUnreadMessageId, loaded: false, unread: true };
-      const place = online ? chatPlace(placeKey) : undefined;
-      return place ? { messageId: place.messageId, loaded: false, unread: false, offset: place.offset } : null;
-    },
-  );
+  const lastMessageId = lastChatMessageId(messages);
+  const [focus, setFocus] = useState<ChatOpening | null>(() => {
+    const place = online ? chatPlace(placeKey) : undefined;
+    const now = Date.now();
+    const opening = chatOpening({ focusMessageId, firstUnreadMessageId, place, now, lastMessageId });
+    if (place)
+      diag("chat.placeCheck", {
+        savedAt: place.savedAt,
+        age: now - place.savedAt,
+        sameTail: place.lastMessageId === lastMessageId,
+        verdict: placeVerdict(place, now, lastMessageId),
+        use: opening?.offset !== undefined,
+        by: focusMessageId ? "focus" : firstUnreadMessageId ? "unread" : "place",
+      });
+    return opening;
+  });
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const focusEnded = useRef(false);
@@ -338,6 +355,13 @@ export function MobileChatView({
     setFocus(next);
     fetchHistory();
   }, [firstUnreadMessageId, conversation, fetchHistory]);
+  const placeOutdated = !placeIsCurrent(focus, lastMessageId);
+  useEffect(() => {
+    if (!placeOutdated) return;
+    diag("chat.placeDrop", { verdict: "newer" });
+    focusRef.current = null;
+    setFocus(null);
+  }, [placeOutdated]);
   const detached = conversation?.detached ?? false;
   const focusRowMissing = focus?.loaded === true && !focus.unread && chatRowIndex(messages, focus.messageId) < 0;
   useEffect(() => {
@@ -525,7 +549,9 @@ export function MobileChatView({
     [workChannel, workActivity, agent.id, agent.serverId, signInProvider],
   );
   const canPlaceFocus =
-    focus && (focus.loaded || conversation?.messages.some((message) => message.id === focus.messageId));
+    focus &&
+    !placeOutdated &&
+    (focus.loaded || conversation?.messages.some((message) => message.id === focus.messageId));
   return (
     <ChatView
       target={target}
@@ -573,13 +599,14 @@ export function MobileChatView({
       olderLoading={conversation?.olderLoading ?? false}
       olderError={conversation?.olderError ?? false}
       loadOlder={loadOlder}
-      focusMessageId={focus && (!focus.unread || focus.loaded) ? focus.messageId : null}
+      focusMessageId={focus && !placeOutdated && (!focus.unread || focus.loaded) ? focus.messageId : null}
       focusUnread={focus?.unread ?? false}
       focusOffset={focus?.offset ?? null}
       holdOpening={online && Boolean(canPlaceFocus)}
       catchingUp={catchingUp}
       onFocusPlaced={clearFocus}
       placeKey={placeKey}
+      placeTail={lastMessageId}
       detached={detached}
       showLatestMessages={showLatestMessages}
       onLeave={onLeave}

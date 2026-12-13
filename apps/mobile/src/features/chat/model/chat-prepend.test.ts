@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { PREPEND_SLACK, prependAnswer, rowsPutAbove } from "./chat-prepend";
+import {
+  OLDER_WAIT_MAX_MS,
+  olderLoadStep,
+  olderLoadWaits,
+  PREPEND_SLACK,
+  prependAnswer,
+  prependRefix,
+  rowsPutAbove,
+} from "./chat-prepend";
 
 const rows = (...ids: string[]) => ids.map((id) => ({ id }));
 
@@ -65,5 +73,67 @@ describe("the list's answer to rows put above it", () => {
     expect(prependAnswer(0, 0)).toBe("none");
     expect(prependAnswer(PREPEND_SLACK, 0)).toBe("none");
     expect(prependAnswer(-120, -120)).toBe("none");
+  });
+});
+
+describe("loading older history while the list moves", () => {
+  const still = { dragging: false, gliding: false, fixing: false, travel: 0 };
+
+  it("loads at once when nothing moves", () => {
+    expect(olderLoadWaits(still)).toBe(false);
+  });
+
+  it("waits while the list glides on its own", () => {
+    expect(olderLoadWaits({ ...still, gliding: true })).toBe(true);
+    expect(olderLoadWaits({ ...still, travel: -263 })).toBe(true);
+    expect(olderLoadWaits({ ...still, travel: 0.5 })).toBe(false);
+  });
+
+  it("loads under a finger, which holds the offset itself", () => {
+    expect(olderLoadWaits({ ...still, dragging: true, travel: -40 })).toBe(false);
+  });
+
+  it("waits while a missed prepend is put back, finger or not", () => {
+    expect(olderLoadWaits({ ...still, fixing: true })).toBe(true);
+    expect(olderLoadWaits({ ...still, fixing: true, dragging: true })).toBe(true);
+  });
+
+  it("loads after the list stood still for two frames", () => {
+    expect(olderLoadStep(0, 16, false)).toBe(1);
+    expect(olderLoadStep(1, 33, false)).toBe("load");
+    expect(olderLoadStep(1, 33, true)).toBe(0);
+  });
+
+  it("stops waiting after the longest wait", () => {
+    expect(olderLoadStep(0, OLDER_WAIT_MAX_MS - 1, true)).toBe(0);
+    expect(olderLoadStep(0, OLDER_WAIT_MAX_MS, true)).toBe("load");
+  });
+
+  it("walks a scroll to the top to the end before loading", () => {
+    const travel = [-263, -293, -180, -96, -41, 0, 0];
+    let step: number | "load" = 0;
+    const steps = travel.map((frame, index) => {
+      if (step === "load") return step;
+      step = olderLoadStep(step, index * 16, olderLoadWaits({ ...still, travel: frame }));
+      return step;
+    });
+    expect(steps).toEqual([0, 0, 0, 0, 0, 1, "load"]);
+  });
+});
+
+describe("putting back a missed prepend", () => {
+  it("moves down by the added height once the list missed it", () => {
+    expect(prependRefix(prependAnswer(6927, -50), 88, 6927, false)).toBe(7015);
+    expect(prependRefix(prependAnswer(10110, 0), 1, 10110, false)).toBe(10111);
+  });
+
+  it("leaves a kept, partial or empty answer alone", () => {
+    expect(prependRefix(prependAnswer(7131, 7131), 7131, 7131, false)).toBeNull();
+    expect(prependRefix(prependAnswer(2076, 900), 900, 2076, false)).toBeNull();
+    expect(prependRefix(prependAnswer(0, 0), 0, 0, false)).toBeNull();
+  });
+
+  it("leaves the offset to a finger on the list", () => {
+    expect(prependRefix("missed", 88, 6927, true)).toBeNull();
   });
 });

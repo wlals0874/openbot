@@ -160,7 +160,7 @@ import { useText } from "@/shared/lib/text";
 import { END_X, lineDirectionStyle, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import { type BubbleTone, bubbleTone } from "../model/bubble-tone";
 import { mentionDraft } from "../model/chat-mentions";
-import { prependAnswer, rowsPutAbove } from "../model/chat-prepend";
+import { olderLoadStep, olderLoadWaits, prependAnswer, prependRefix, rowsPutAbove } from "../model/chat-prepend";
 import type { ChatTarget } from "../model/chat-target";
 import {
   type MessageFileTarget,
@@ -461,6 +461,7 @@ interface ChatMessageListProps {
   focusOffset?: number | null;
   onFocusPlaced?: () => void;
   placeKey?: string | null;
+  placeTail?: string | null;
 }
 
 type ChatUpload = NonNullable<ChatMessageListProps["upload"]>;
@@ -1897,6 +1898,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   focusOffset = null,
   onFocusPlaced,
   placeKey = null,
+  placeTail = null,
   swipeGesture,
   pullShift,
   pullGesture,
@@ -2636,11 +2638,64 @@ export const ChatMessageList = memo(function ChatMessageList({
     [visibleActivityKey, activityCount, thinkingHeld],
   );
 
-  const startReached = useLatest(() => {
-    if (historyVisible && canLoadOlder && !olderError) onLoadOlder();
+  const { listRef: startListRef, scrollOffset, dragging: fingerDown, momentum: gliding, moving: pushing } = motion;
+  const canStartOlder = historyVisible && canLoadOlder && !olderError;
+  const loadOlder = useLatest(() => {
+    if (canStartOlder) onLoadOlder();
   });
+  const prependFixing = useRef(false);
+  const olderWait = useRef<number | null>(null);
+  const startReached = useLatest(() => {
+    if (!canStartOlder || olderWait.current !== null) return;
+    const startedAt = performance.now();
+    let offset = scrollOffset.get();
+    let still = 0;
+    let movingFrames = 0;
+    const check = () => {
+      const now = scrollOffset.get();
+      const waits = olderLoadWaits({
+        dragging: fingerDown.get(),
+        gliding: gliding.get() || pushing.get(),
+        fixing: prependFixing.current,
+        travel: now - offset,
+      });
+      offset = now;
+      if (waits && movingFrames === 0)
+        diag("chat.olderDefer", {
+          offset: Math.round(now),
+          dragging: fingerDown.get(),
+          gliding: gliding.get(),
+          pushing: pushing.get(),
+          fixing: prependFixing.current,
+        });
+      if (waits) movingFrames += 1;
+      const step = olderLoadStep(still, performance.now() - startedAt, waits);
+      if (step !== "load") {
+        still = step;
+        olderWait.current = requestAnimationFrame(check);
+        return;
+      }
+      olderWait.current = null;
+      const nearStart = startListRef.current?.getState().isNearStart ?? false;
+      diag("chat.olderStart", {
+        ms: Math.round(performance.now() - startedAt),
+        frames: movingFrames,
+        offset: Math.round(now),
+        nearStart,
+        run: nearStart,
+      });
+      if (nearStart) loadOlder.current();
+    };
+    olderWait.current = requestAnimationFrame(check);
+  });
+  useEffect(
+    () => () => {
+      if (olderWait.current !== null) cancelAnimationFrame(olderWait.current);
+      olderWait.current = null;
+    },
+    [],
+  );
   const onStartReached = useCallback(() => startReached.current(), [startReached]);
-  const { listRef: startListRef } = motion;
   useEffect(() => {
     if (historyVisible && online && startListRef.current?.getState().isNearStart) startReached.current();
   }, [historyVisible, online, startListRef, startReached]);
@@ -2723,11 +2778,16 @@ export const ChatMessageList = memo(function ChatMessageList({
         if (position > state.scroll + state.scrollLength) break;
         const size = state.sizeAtIndex(index);
         if (!(size > 0) || position + size <= top) continue;
-        rememberChatPlace(placeKey, { messageId: row.id, offset: position - state.scroll });
+        rememberChatPlace(placeKey, {
+          messageId: row.id,
+          offset: position - state.scroll,
+          savedAt: Date.now(),
+          lastMessageId: placeTail,
+        });
         return;
       }
     },
-    [followScrollEnd, placeKey, listRef, header, listRows],
+    [followScrollEnd, placeKey, placeTail, listRef, header, listRows],
   );
   // A programmatic scroll may also emit momentum-end. Only a drag may change follow intent.
   const onMomentumBegin = useCallback(() => {
@@ -2822,18 +2882,31 @@ export const ChatMessageList = memo(function ChatMessageList({
         const place = placeDiag();
         const moved = place.offset - mark.offset;
         const state = listRef.current?.getState();
+        const answer = prependAnswer(grew, moved);
+        const refix = prependRefix(answer, place.offset, grew, fingerDown.get());
         diag("chat.prependSettled", {
-          answer: prependAnswer(grew, moved),
+          answer,
           grew,
           moved,
           waited,
+          refix,
           ...place,
           content: Math.round(height),
           libScroll: state ? Math.round(state.scroll) : null,
         });
+        if (refix === null) return;
+        prependFixing.current = true;
+        const before = Math.round(scrollOffset.get());
+        listRef.current?.scrollToOffset({ offset: refix, animated: false });
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            prependFixing.current = false;
+            diag("chat.prependRefix", { grew, before, target: refix, after: Math.round(scrollOffset.get()) });
+          }),
+        );
       });
     },
-    [onContentSizeChange, placeDiag, listRef],
+    [onContentSizeChange, placeDiag, listRef, fingerDown, scrollOffset],
   );
   const lastRowId = useRef<string | null>(null);
   useLayoutEffect(() => {

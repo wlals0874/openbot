@@ -51,7 +51,7 @@ describe("chat motion", () => {
   });
   it("keeps reading positions separate for rooms and servers", () => {
     const key = chatPlaceKey("one", "a");
-    const place = { messageId: "sample", offset: 153 };
+    const place = { messageId: "sample", offset: 153, savedAt: 0, lastMessageId: null };
     rememberChatPlace(key, place);
     expect(chatPlace(chatPlaceKey("two", "a"))).toBeUndefined();
     expect(chatPlace(chatPlaceKey("one", "b"))).toBeUndefined();

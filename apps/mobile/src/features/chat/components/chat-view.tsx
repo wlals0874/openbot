@@ -202,6 +202,7 @@ export interface ChatViewProps {
   catchingUp?: boolean;
   onFocusPlaced?: () => void;
   placeKey?: string | null;
+  placeTail?: string | null;
   detached?: boolean;
   showLatestMessages?: () => Promise<void>;
   onLeave: () => void;
@@ -317,6 +318,7 @@ export function ChatView({
   catchingUp = false,
   onFocusPlaced,
   placeKey = null,
+  placeTail = null,
   detached = false,
   showLatestMessages,
   onLeave: leaveConversation,
@@ -1471,6 +1473,7 @@ export function ChatView({
                 focusOffset={focusOffset}
                 onFocusPlaced={onFocusPlaced}
                 placeKey={placeKey}
+                placeTail={placeTail}
                 upload={listUpload}
                 outboxStatuses={outboxStatuses}
               />

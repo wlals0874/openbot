@@ -29,3 +29,34 @@ export function prependAnswer(grew: number, moved: number) {
   if (Math.abs(moved) <= slack) return "missed";
   return "partly";
 }
+
+export const OLDER_STILL_FRAMES = 2;
+export const OLDER_WAIT_MAX_MS = 3000;
+const OLDER_STILL_TRAVEL = 1;
+
+export interface OlderLoadSignals {
+  dragging: boolean;
+  gliding: boolean;
+  fixing: boolean;
+  travel: number;
+}
+
+export function olderLoadWaits({ dragging, gliding, fixing, travel }: OlderLoadSignals): boolean {
+  if (fixing) return true;
+  if (dragging) return false;
+  return gliding || Math.abs(travel) > OLDER_STILL_TRAVEL;
+}
+
+export function olderLoadStep(stillFrames: number, waited: number, waits: boolean): number | "load" {
+  const still = waits ? 0 : stillFrames + 1;
+  return still >= OLDER_STILL_FRAMES || waited >= OLDER_WAIT_MAX_MS ? "load" : still;
+}
+
+export function prependRefix(
+  answer: ReturnType<typeof prependAnswer>,
+  offset: number,
+  grew: number,
+  dragging: boolean,
+) {
+  return answer === "missed" && !dragging ? offset + grew : null;
+}

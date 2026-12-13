@@ -68,16 +68,45 @@ export function arrivalDestination(end: number, first: number, header: number) {
 export const PROTECT_SINGLE_LONG_REPLY = true;
 const FIRST_LINE_TOLERANCE = 1;
 
-// Where the list stops so reading can start at the first line, or null when it follows the end.
-// firsts are the tops of the rows reading may start from, in order. One whose first line is already
-// under the header was read, or followed while it grew: the list never moves back for it.
-export function arrivalStop(end: number, firsts: readonly number[], header: number, gap: number, scroll: number) {
+export const ARRIVAL_FOLLOW_OVERFLOW = 96;
+
+export function arrivalOverflow(end: number, firsts: readonly number[], header: number, gap: number, scroll: number) {
   if (!Number.isFinite(scroll) || !Number.isFinite(header) || !Number.isFinite(gap) || Number.isNaN(end)) return null;
   for (const first of firsts) {
     if (!Number.isFinite(first) || first < scroll + header - FIRST_LINE_TOLERANCE) continue;
     const limit = first - header - gap;
-    if (end <= limit) return null;
-    return Math.max(0, limit, scroll);
+    return { limit, overflow: end - limit };
   }
+  return null;
+}
+
+export function arrivalStop(
+  end: number,
+  firsts: readonly number[],
+  header: number,
+  gap: number,
+  scroll: number,
+  allowance = 0,
+) {
+  const over = arrivalOverflow(end, firsts, header, gap, scroll);
+  if (!over || over.overflow <= Math.max(0, allowance)) return null;
+  return Math.max(0, over.limit, scroll);
+}
+
+export function arrivalReadFrom(
+  newLineRowId: string | null,
+  arrivedReplyIds: readonly string[],
+  protectSingle: boolean,
+) {
+  const readFrom = newLineRowId ? [newLineRowId] : [];
+  const first = arrivedReplyIds.length > (protectSingle ? 0 : 1) ? arrivedReplyIds[0] : undefined;
+  if (first && !readFrom.includes(first)) readFrom.push(first);
+  return readFrom;
+}
+
+export function openLanding(scroll: number, end: number, unread: boolean, slack: number) {
+  if (!Number.isFinite(scroll) || !Number.isFinite(end)) return null;
+  if (scroll > end + FIRST_LINE_TOLERANCE) return end;
+  if (unread && scroll >= end - slack && Math.abs(end - scroll) > FIRST_LINE_TOLERANCE) return end;
   return null;
 }

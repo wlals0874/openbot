@@ -18,6 +18,8 @@ import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import {
+  ARRIVAL_FOLLOW_OVERFLOW,
+  arrivalOverflow,
   arrivalStop,
   END_SLACK,
   type EndNotice,
@@ -25,6 +27,7 @@ import {
   endNotice,
   endNoticeStands,
   latestButtonVisible,
+  openLanding,
   readingCandidates,
   stopHolds,
 } from "../model/chat-arrival-policy";
@@ -809,25 +812,36 @@ export function useChatMotion(
   const guardReading = useCallback((ids: readonly string[]) => {
     readGuard.current = ids;
   }, []);
-  // Where the list has to stop so the first line of what arrived stays in view, or null.
-  const readingStop = useCallback(
-    (end: number, ids: readonly string[] = readGuard.current) => {
+  const readingFirsts = useCallback(
+    (ids: readonly string[]) => {
       const list = listRef.current;
       const state = list?.getState();
       const from = readingCandidates(ids, guardReleased.current);
       if (!list || !state || !from.length) return null;
-      // Where the rows are laid out, from the list itself: a row still rising or filling in draws
-      // away from its place, but its place doesn't move. positionAtIndex excludes list padding and
-      // the history header.
       const firsts = from.map((key) => {
         const at = state.indexByKey(key);
         if (at === undefined) return Number.NaN;
         const anchor = list.anchorVisibleContent({ key, hold: false });
         return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
       });
-      return arrivalStop(end, firsts, header, FOCUS_GAP, state.scroll);
+      return { firsts, scroll: state.scroll };
     },
     [header],
+  );
+  const readingStop = useCallback(
+    (end: number, ids: readonly string[] = readGuard.current, allowance = 0) => {
+      const read = readingFirsts(ids);
+      return read ? arrivalStop(end, read.firsts, header, FOCUS_GAP, read.scroll, allowance) : null;
+    },
+    [header, readingFirsts],
+  );
+  const readingOverflow = useCallback(
+    (end: number, ids: readonly string[]) => {
+      const read = readingFirsts(ids);
+      const over = read ? arrivalOverflow(end, read.firsts, header, FOCUS_GAP, read.scroll) : null;
+      return over && Number.isFinite(over.overflow) ? Math.round(over.overflow) : null;
+    },
+    [header, readingFirsts],
   );
   const arrivalRoom = useCallback(() => {
     const m = measurements.current;
@@ -893,11 +907,12 @@ export function useChatMotion(
     if (!Number.isFinite(first)) return true;
     arrivalRecheck.current = null;
     const end = batchEnd(first, sizes, true, arrivalRoom());
-    if (readingStop(end, step.readFrom) !== null) {
-      diag("chat.arrival", { mode: "recheck-stop", end: Math.round(end) });
+    const overflow = readingOverflow(end, step.readFrom);
+    if (readingStop(end, step.readFrom, ARRIVAL_FOLLOW_OVERFLOW) !== null) {
+      diag("chat.arrival", { mode: "recheck-stop", end: Math.round(end), overflow });
       return true;
     }
-    diag("chat.arrival", { mode: "recheck", end: Math.round(end) });
+    diag("chat.arrival", { mode: "recheck", end: Math.round(end), overflow });
     // The provisional stop can still be in the motion queue. Replace it before asking to follow.
     invalidate();
     growth.current = true;
@@ -905,7 +920,19 @@ export function useChatMotion(
     setFollowing(true);
     moveTo({ owner: "arrival", push: true });
     return true;
-  }, [arrivalRoom, batchEnd, header, interrupted, invalidate, moveTo, queue, readingStop, setFollowing, setStopped]);
+  }, [
+    arrivalRoom,
+    batchEnd,
+    header,
+    interrupted,
+    invalidate,
+    moveTo,
+    queue,
+    readingStop,
+    readingOverflow,
+    setFollowing,
+    setStopped,
+  ]);
   const onContentSizeChange = useCallback(
     (_width: number, height: number) => {
       const previous = measurements.current.content;
@@ -1363,7 +1390,7 @@ export function useChatMotion(
             await afterLayout();
             continue;
           }
-          await list.scrollToIndex({ index, viewOffset, animated: false });
+          await list.scrollToIndex({ index, viewOffset, viewPosition: 0, animated: false });
           await afterLayout();
           if (queue.generation() !== epoch || listRef.current !== list) break;
           const state = list.getState();
@@ -1383,12 +1410,18 @@ export function useChatMotion(
           if (measured && shown !== null && Math.abs(next - shown) <= FOCUS_PLACE_TOLERANCE) break;
           shown = measured ? next : null;
         }
-        // Unread messages shorter than the room under the New line can't bring it to the top. They
-        // open at the end, with the line in view, and the list keeps following it.
         const list = listRef.current;
-        const state = unread ? list?.getState() : undefined;
-        if (list && state && queue.generation() === epoch && state.scroll >= endOffset() - END_SLACK) {
-          await list.scrollToOffset({ offset: endOffset(), animated: false });
+        const state = list?.getState();
+        const end = endOffset();
+        const landing = state ? openLanding(state.scroll, end, unread, END_SLACK) : null;
+        if (list && state && landing !== null && queue.generation() === epoch) {
+          diag("chat.openLanding", {
+            unread,
+            scroll: Math.round(state.scroll),
+            end: Math.round(end),
+            moved: Math.round(landing - state.scroll),
+          });
+          await list.scrollToOffset({ offset: landing, animated: false });
           await afterLayout();
         }
       } catch {}
@@ -1399,6 +1432,7 @@ export function useChatMotion(
         unread,
         place: place === undefined ? null : Math.round(place),
         landed: shown === null ? null : Math.round(shown),
+        toEnd: Math.round(endOffset() - (listRef.current?.getState().scroll ?? 0)),
       });
       reveal();
       // A finger that is still down keeps the list held until it lifts.
@@ -1548,9 +1582,16 @@ export function useChatMotion(
         // has already gone past the header was read, or followed while it grew. Rows without a size
         // can't be trusted to fit, so the list stops at the candidate until they are measured.
         const hasCandidate = readingCandidates(pass.readFrom, guardReleased.current).length > 0;
-        const target = readingStop(measured || !hasCandidate ? end : Number.POSITIVE_INFINITY, pass.readFrom);
+        const allowance = measured ? ARRIVAL_FOLLOW_OVERFLOW : 0;
+        const target = readingStop(
+          measured || !hasCandidate ? end : Number.POSITIVE_INFINITY,
+          pass.readFrom,
+          allowance,
+        );
         diag("chat.arrival", {
           mode: target === null ? (hasCandidate ? "fit" : "end") : "stop",
+          overflow: measured ? readingOverflow(end, pass.readFrom) : null,
+          allowance,
           scroll: Math.round(state.scroll),
           target: target === null ? null : Math.round(target),
           end: Math.round(end),
@@ -1588,7 +1629,19 @@ export function useChatMotion(
       }
       arrivalFrame.current = requestAnimationFrame(place);
     },
-    [queue, arrivalRetry, setStopped, header, moveTo, arrivalRoom, batchEnd, readingStop, stopReading, recheckArrival],
+    [
+      queue,
+      arrivalRetry,
+      setStopped,
+      header,
+      moveTo,
+      arrivalRoom,
+      batchEnd,
+      readingStop,
+      readingOverflow,
+      stopReading,
+      recheckArrival,
+    ],
   );
   // For the chat.prepend diagnostic: what decides whether the list keeps its place when history
   // lands above the rows, read at that moment and again once the content has grown.

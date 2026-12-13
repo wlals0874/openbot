@@ -108,7 +108,7 @@ import {
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
-import { PROTECT_SINGLE_LONG_REPLY } from "@/features/chat/model/chat-arrival-policy";
+import { arrivalReadFrom, PROTECT_SINGLE_LONG_REPLY } from "@/features/chat/model/chat-arrival-policy";
 import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import { chatListView } from "@/features/chat/model/chat-list-view";
 import {
@@ -245,7 +245,7 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
   if (message.kind === "routine-run-group") return routineGroupKind(routineGroups, message);
   return message.kind;
 }
-const ESTIMATED_ROW_SIZE = 150;
+const ESTIMATED_ROW_SIZE = 73;
 // How long the prepend diagnostic waits for the size change that carries the added rows.
 const PREPEND_SETTLE_MS = 1000;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
@@ -2818,7 +2818,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const keepPosition = useMemo(
     () => ({
       data: true,
-      size: true,
+      size: !followsEnd,
       shouldRestorePosition: () => {
         const first = firstRowId.current;
         const state = listRef.current?.getState();
@@ -2833,8 +2833,11 @@ export const ChatMessageList = memo(function ChatMessageList({
         return restore;
       },
     }),
-    [firstRowId, listRef],
+    [firstRowId, listRef, followsEnd],
   );
+  useEffect(() => {
+    if (historyVisible) diag("chat.sizeKeep", { on: !followsEnd });
+  }, [followsEnd, historyVisible]);
   // Diagnostic: history put above the rows. The list has answered the data change by the time this
   // runs, so the line says what it decided, and chat.prependSettled says whether the offset then
   // moved with the added height.
@@ -2909,6 +2912,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     [onContentSizeChange, placeDiag, listRef, fingerDown, scrollOffset],
   );
   const lastRowId = useRef<string | null>(null);
+  const batchStartId = useRef<string | null>(null);
   useLayoutEffect(() => {
     const previousId = lastRowId.current;
     lastRowId.current = rows.at(-1)?.id ?? null;
@@ -2921,8 +2925,10 @@ export const ChatMessageList = memo(function ChatMessageList({
     if (watchesArrivals && !followsEnd) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
-      const run = runStart >= 0 ? rows[runStart] : undefined;
-      if (run && (PROTECT_SINGLE_LONG_REPLY || rows.slice(runStart + 1).some(isReply))) guard.push(run.id);
+      const batchStart = batchStartId.current ? rows.findIndex((row) => row.id === batchStartId.current) : -1;
+      const start = batchStart > lastUser && batchStart > runStart ? batchStart : runStart;
+      const run = start >= 0 ? rows[start] : undefined;
+      if (run && (PROTECT_SINGLE_LONG_REPLY || rows.slice(start + 1).some(isReply))) guard.push(run.id);
     }
     guardReading(guard);
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
@@ -2934,21 +2940,20 @@ export const ChatMessageList = memo(function ChatMessageList({
       retryArrival();
       return;
     }
-    const readFrom: string[] = [];
-    if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex)
-      readFrom.push(unreadLineRowId);
-    // Replies that keep coming one after another are read from the first of them: the first reply
-    // since the user's last message, or the first of this batch when it brings several.
+    const newLine =
+      unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex ? unreadLineRowId : null;
     const arrived = rows.slice(previousIndex + 1).filter(isReply);
-    const runStartId = runStart >= 0 && runStart <= previousIndex ? rows[runStart]?.id : undefined;
-    if (arrived.length > 0 && runStartId) readFrom.push(runStartId);
-    const firstArrived = arrived.length > (PROTECT_SINGLE_LONG_REPLY ? 0 : 1) ? arrived[0]?.id : undefined;
-    if (firstArrived && !readFrom.includes(firstArrived)) readFrom.push(firstArrived);
+    const readFrom = arrivalReadFrom(
+      newLine,
+      arrived.map((row) => row.id),
+      PROTECT_SINGLE_LONG_REPLY,
+    );
+    if (arrived[0]) batchStartId.current = arrived[0].id;
     diag("chat.arrivalBatch", {
       rows: rows.length - previousIndex - 1,
       replies: arrived.length,
-      newLine: readFrom[0] === unreadLineRowId && unreadLineRowId !== null,
-      runStart: runStartId !== undefined,
+      newLine: newLine !== null,
+      shownBefore: arrived.length > 0 && runStart >= 0 && runStart <= previousIndex,
       candidates: readFrom.length,
     });
     followArrival(firstNew.id, readFrom);

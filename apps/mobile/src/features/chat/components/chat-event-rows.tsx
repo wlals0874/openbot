@@ -16,11 +16,14 @@ import MessageCircle from "lucide-react-native/icons/message-circle";
 import MessageCircleX from "lucide-react-native/icons/message-circle-x";
 import Puzzle from "lucide-react-native/icons/puzzle";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
-import { createContext, useContext } from "react";
+import { createContext, useContext, useRef } from "react";
 import { Pressable, View } from "react-native";
+import Animated from "react-native-reanimated";
 import type { ChatMessage, ChatNoticeKind, CompactionMarker } from "@/features/chat/model/chat-messages";
 import { haptics } from "@/shared/lib/haptics";
+import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
+import { REDUCED_FADE_IN, ROW_IN, ROW_ORIGIN, ROW_SWAP_IN, ROW_SWAP_OUT } from "../model/chat-motion-tokens";
 import { ACTIVITY_ICON_SIZE, type ActivityColors, ChatActivityLine, useActivityColors } from "./chat-activity-line";
 import { ChatAgentNotice } from "./chat-agent-notice";
 import { openLinkUrl } from "./chat-markdown";
@@ -131,8 +134,11 @@ function CompactionIcon({ status, colors }: { status: CompactionMarker["status"]
   return <CircleCheck size={ACTIVITY_ICON_SIZE} color={colors.muted} />;
 }
 
-export function CompactionRow({ message }: { message: CompactionMarker }) {
+export function CompactionRow({ message, entering = false }: { message: CompactionMarker; entering?: boolean }) {
   const { t, format } = useText();
+  const reducedMotion = useReducedMotion();
+  const firstStatus = useRef(message.status);
+  const changed = message.status !== firstStatus.current;
   const colors = useActivityColors();
   const labels = message.reason === "cacheExpiry" ? CACHE_EXPIRY_COMPACTION_LABELS : COMPACTION_LABELS;
   const label = t(labels[message.status]);
@@ -146,25 +152,34 @@ export function CompactionRow({ message }: { message: CompactionMarker }) {
           })
         : null;
   return (
-    <View
+    <Animated.View
+      entering={entering ? (reducedMotion ? REDUCED_FADE_IN : ROW_IN) : undefined}
       accessible
       accessibilityLabel={[label, meta].filter(Boolean).join(", ")}
-      className="max-w-full flex-row items-start gap-1.5 self-start px-1 py-1"
+      className="max-w-full self-start px-1 py-1"
+      style={ROW_ORIGIN}
     >
-      <View style={{ marginTop: 2 }}>
-        <CompactionIcon status={message.status} colors={colors} />
-      </View>
-      <Typography.Paragraph
-        type="body-xs"
-        className="shrink"
-        style={{ color: colors.muted, fontVariant: ["tabular-nums"] }}
+      <Animated.View
+        key={message.status}
+        entering={changed ? ROW_SWAP_IN : undefined}
+        exiting={ROW_SWAP_OUT}
+        className="max-w-full flex-row items-start gap-1.5"
       >
-        {label}
-        {meta ? (
-          <Typography.Paragraph type="body-xs" style={{ color: colors.dim }}>{` · ${meta}`}</Typography.Paragraph>
-        ) : null}
-      </Typography.Paragraph>
-    </View>
+        <View style={{ marginTop: 2 }}>
+          <CompactionIcon status={message.status} colors={colors} />
+        </View>
+        <Typography.Paragraph
+          type="body-xs"
+          className="shrink"
+          style={{ color: colors.muted, fontVariant: ["tabular-nums"] }}
+        >
+          {label}
+          {meta ? (
+            <Typography.Paragraph type="body-xs" style={{ color: colors.dim }}>{` · ${meta}`}</Typography.Paragraph>
+          ) : null}
+        </Typography.Paragraph>
+      </Animated.View>
+    </Animated.View>
   );
 }
 

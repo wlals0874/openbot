@@ -2,10 +2,13 @@
 // words fade first, then the surface grows from the pill's place to the bubble's, the reply's words
 // show once the surface has room for a first line, and the last stretch only hands over to the real
 // bubble, which the surface then is.
-export const MORPH_LABEL_END = 0.2;
-export const MORPH_GROW_START = 0.2;
-export const MORPH_GROW_END = 0.7;
-export const MORPH_TEXT_END = 0.95;
+import { CHAT_CURVE, CHAT_MORPH, curveAt } from "./chat-motion-curves";
+
+export const MORPH_LABEL_END = CHAT_MORPH.labelEnd;
+export const MORPH_GROW_START: number = CHAT_MORPH.growStart;
+export const MORPH_GROW_END: number = CHAT_MORPH.growEnd;
+export const MORPH_RISE_LAG = CHAT_MORPH.riseLag;
+export const MORPH_TEXT_END = CHAT_MORPH.textEnd;
 // A pill farther than this from its reply's corner is not the one that reply took over from: the
 // measure came late or from another place, and the reply enters the usual way instead.
 const MORPH_REACH_X = 120;
@@ -20,6 +23,9 @@ export type MorphStart = MorphInsets & MorphSize;
 // The surface at one progress: its insets from the bubble's edges and its corner.
 export type MorphShape = MorphInsets & { radius: number };
 export type MorphShift = { x: number; y: number };
+export type MorphTrail = { right: number; bottom: number };
+
+const NO_TRAIL: MorphTrail = { right: 0, bottom: 0 };
 
 function clamp01(value: number): number {
   "worklet";
@@ -34,8 +40,30 @@ export function morphLabelOpacity(progress: number): number {
 // Ease out, so the surface starts off at once and settles into the bubble.
 export function morphGrowth(progress: number): number {
   "worklet";
-  const t = clamp01((progress - MORPH_GROW_START) / (MORPH_GROW_END - MORPH_GROW_START));
-  return 1 - (1 - t) ** 3;
+  return curveAt(CHAT_CURVE.easeOut, clamp01((progress - MORPH_GROW_START) / (MORPH_GROW_END - MORPH_GROW_START)));
+}
+
+export function morphRise(progress: number): number {
+  "worklet";
+  return morphGrowth(progress - MORPH_RISE_LAG);
+}
+
+function morphReach(progress: number): number {
+  "worklet";
+  return Math.min(morphGrowth(progress), morphRise(progress));
+}
+
+function progressFor(reach: number): number {
+  "worklet";
+  if (reach <= 0) return MORPH_GROW_START;
+  let low = MORPH_GROW_START;
+  let high = MORPH_GROW_END + MORPH_RISE_LAG;
+  for (let i = 0; i < 24; i += 1) {
+    const mid = (low + high) / 2;
+    if (morphReach(mid) >= reach) high = mid;
+    else low = mid;
+  }
+  return high;
 }
 
 // The reply's words wait for the surface to cover their first line, then fade in over what is left
@@ -45,7 +73,7 @@ export function morphTextOpacity(progress: number, insets: MorphInsets, firstLin
   const lead = Math.max(0, insets.top, insets.left);
   const under = height > 0 && insets.bottom > 0 ? clamp01(1 - (height - firstLine) / insets.bottom) : 0;
   const room = Math.max(lead <= 0 ? 0 : clamp01(1 - firstLine / (2 * lead)), under);
-  const from = MORPH_GROW_START + (MORPH_GROW_END - MORPH_GROW_START) * (1 - (1 - room) ** (1 / 3));
+  const from = Math.min(progressFor(room), MORPH_TEXT_END - 0.05);
   return clamp01((progress - from) / (MORPH_TEXT_END - from));
 }
 
@@ -60,10 +88,16 @@ export function morphInsets(pill: MorphRect, bubble: MorphRect): MorphInsets | n
   return { left, top, right: bubble.width - left - pill.width, bottom: bubble.height - top - pill.height };
 }
 
-export function morphFrame(insets: MorphInsets, growth: number): MorphInsets {
+export function morphFrame(insets: MorphInsets, growth: number, rise = growth): MorphInsets {
   "worklet";
-  const rest = 1 - clamp01(growth);
-  return { left: insets.left * rest, top: insets.top * rest, right: insets.right * rest, bottom: insets.bottom * rest };
+  const across = 1 - clamp01(growth);
+  const down = 1 - clamp01(rise);
+  return {
+    left: insets.left * across,
+    top: insets.top * down,
+    right: insets.right * across,
+    bottom: insets.bottom * down,
+  };
 }
 
 // Never rounder than half the surface's height, so a low pill keeps its shape.
@@ -109,7 +143,7 @@ export function morphShape(
 ): MorphShape {
   "worklet";
   const growth = morphGrowth(progress);
-  const frame = morphFrame(morphInsetsNow(start, now), growth);
+  const frame = morphFrame(morphInsetsNow(start, now), growth, morphRise(progress));
   return { ...frame, radius: morphRadius(pillRadius, bubbleRadius, growth, now.height - frame.top - frame.bottom) };
 }
 
@@ -143,10 +177,21 @@ export function morphWordsClip(
   pillRadius: number,
   bubbleRadius: number,
   scale = 0,
+  trail: MorphTrail = NO_TRAIL,
 ): MorphShape {
   "worklet";
-  if (!start || progress >= MORPH_TEXT_END) return { left: 0, top: 0, right: 0, bottom: 0, radius: 0 };
-  return morphClip(morphShape(start, now, progress, pillRadius, bubbleRadius), scale);
+  if (!start || progress >= MORPH_TEXT_END) {
+    if (trail.right <= 0 && trail.bottom <= 0) return { left: 0, top: 0, right: 0, bottom: 0, radius: 0 };
+    return morphClip({ left: 0, top: 0, right: trail.right, bottom: trail.bottom, radius: bubbleRadius }, scale);
+  }
+  const shape = morphShape(start, now, progress, pillRadius, bubbleRadius);
+  return morphClip({ ...shape, right: shape.right + trail.right, bottom: shape.bottom + trail.bottom }, scale);
+}
+
+export function morphTrail(box: MorphSize | null, shown: MorphSize | null): MorphTrail {
+  "worklet";
+  if (!box || !shown) return NO_TRAIL;
+  return { right: Math.max(0, box.width - shown.width), bottom: Math.max(0, box.height - shown.height) };
 }
 
 export function morphWordsOpacity(

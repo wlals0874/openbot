@@ -21,11 +21,12 @@ import Animated, {
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
+  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useFontScale } from "@/shared/lib/font-scale";
-import { CHAT_MOTION, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
+import { CHAT_MOTION, CHAT_SPRING, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
 import {
   type MorphShift,
   type MorphSize,
@@ -36,6 +37,7 @@ import {
   morphGrowth,
   morphLabelOpacity,
   morphShape,
+  morphTrail,
   morphWordsClip,
   morphWordsOpacity,
 } from "../model/reply-morph";
@@ -58,15 +60,28 @@ const NO_SIZE = { width: 0, height: 0 };
 
 type Start = MorphStart & { pillWidth: number };
 type Clip = { radius: number; shifts: MorphShift[] };
+type Appear = { opacity: number; scale: number };
+
+function shownSize(width: number, height: number): MorphSize | null {
+  "worklet";
+  return width >= 0 && height >= 0 ? { width, height } : null;
+}
 
 // A reply that takes over from its waiting row grows its bubble's surface out of that row's status
 // surface: from the pill's place to the bubble's on one progress, the status words fading first and
 // the reply's words showing once their first line has room. The bubble itself has its final size
 // from the start; only its backdrop moves, so the words are never wrapped again. Without a pill that
 // can be placed against the bubble, the surface and the words only fade in.
-export function useReplyMorph(offered: ReplyPill | null, radius: number) {
+export function useReplyMorph(
+  offered: ReplyPill | null,
+  radius: number,
+  trailing = false,
+  live = false,
+  appear?: DerivedValue<Appear>,
+) {
   // One reply takes one pill, once: a bubble mounted again later is simply there.
   const [pill] = useState(() => (offered && !offered.taken ? offered : null));
+  const [trails] = useState(trailing);
   const slots = useContext(ReplyPillsContext)?.slots;
   const list = useContext(ComposerEdgeContext)?.list;
   const rootRef = useAnimatedRef<ViewInstance>();
@@ -78,47 +93,81 @@ export function useReplyMorph(offered: ReplyPill | null, radius: number) {
   const box = useSharedValue<MorphSize | null>(null);
   const resolved = useSharedValue(!pill);
   const tries = useSharedValue(0);
+  const shownWidth = useSharedValue(-1);
+  const shownHeight = useSharedValue(-1);
+  const streaming = useSharedValue(live);
+  const resting = useSharedValue(false);
   const [morphing, setMorphing] = useState(pill !== null);
   const watchRef = useRef<FrameCallback | null>(null);
   const finish = useCallback(() => {
-    watchRef.current?.setActive(false);
     setMorphing(false);
   }, []);
-  const watch = useFrameCallback(() => {
-    "worklet";
-    const bubble = measure(rootRef);
-    if (resolved.get()) {
-      const kept = box.get();
-      const sized = bubble && bubble.width > 0 && bubble.height > 0;
-      if (sized && (kept?.width !== bubble.width || kept?.height !== bubble.height))
+  const rest = useCallback(() => {
+    watchRef.current?.setActive(false);
+  }, []);
+  const watch = useFrameCallback(
+    () => {
+      "worklet";
+      const bubble = measure(rootRef);
+      if (resolved.get()) {
+        const kept = box.get();
+        const sized = bubble && bubble.width > 0 && bubble.height > 0;
+        if (sized && (kept?.width !== bubble.width || kept?.height !== bubble.height)) {
+          box.set({ width: bubble.width, height: bubble.height });
+          if (shownWidth.get() < 0 || shownHeight.get() < 0) {
+            shownWidth.set(bubble.width);
+            shownHeight.set(bubble.height);
+          } else {
+            shownWidth.set(withSpring(bubble.width, CHAT_SPRING.follow));
+            shownHeight.set(withSpring(bubble.height, CHAT_SPRING.follow));
+          }
+        }
+        const now = box.get();
+        const caught = now !== null && shownWidth.get() === now.width && shownHeight.get() === now.height;
+        if (!streaming.get() && progress.get() >= 1 && caught && !resting.get()) {
+          resting.set(true);
+          scheduleOnRN(rest);
+        }
+        return;
+      }
+      // Only the place measured for this reply's own task: an earlier one is never read as its own.
+      const from = slots && key && token ? pillRectFor(slots.get(), key, token) : null;
+      const placed = bubble && bubble.width > 0 && bubble.height > 0 && list ? placeInList(list, bubble) : null;
+      const ready = bubble && placed && from;
+      if (!ready && tries.get() + 1 < MEASURE_FRAMES) {
+        tries.set(tries.get() + 1);
+        return;
+      }
+      resolved.set(true);
+      // The place is handed over, or given up on: nothing reads it again.
+      if (slots && key && token) slots.set(closePillSlot(slots.get(), key, token));
+      const grown = ready
+        ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
+        : null;
+      if (from && grown) start.set({ ...grown, pillWidth: from.width });
+      if (bubble && bubble.width > 0 && bubble.height > 0) {
         box.set({ width: bubble.width, height: bubble.height });
-      return;
-    }
-    // Only the place measured for this reply's own task: an earlier one is never read as its own.
-    const from = slots && key && token ? pillRectFor(slots.get(), key, token) : null;
-    const placed = bubble && bubble.width > 0 && bubble.height > 0 && list ? placeInList(list, bubble) : null;
-    const ready = bubble && placed && from;
-    if (!ready && tries.get() + 1 < MEASURE_FRAMES) {
-      tries.set(tries.get() + 1);
-      return;
-    }
-    resolved.set(true);
-    // The place is handed over, or given up on: nothing reads it again.
-    if (slots && key && token) slots.set(closePillSlot(slots.get(), key, token));
-    const grown = ready
-      ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
-      : null;
-    if (from && grown) start.set({ ...grown, pillWidth: from.width });
-    progress.set(
-      withTiming(1, { ...LINEAR, duration: morphDuration(grown, CHAT_MOTION.replyMorph, REDUCED_FADE_MS) }, () => {
-        "worklet";
-        scheduleOnRN(finish);
-      }),
-    );
-  }, pill !== null);
+        shownWidth.set(bubble.width);
+        shownHeight.set(bubble.height);
+      }
+      progress.set(
+        withTiming(1, { ...LINEAR, duration: morphDuration(grown, CHAT_MOTION.replyMorph, REDUCED_FADE_MS) }, () => {
+          "worklet";
+          scheduleOnRN(finish);
+        }),
+      );
+    },
+    pill !== null || trails,
+  );
   useEffect(() => {
     watchRef.current = watch;
   }, [watch]);
+  useEffect(() => {
+    streaming.set(live);
+    if (!live || !(pill !== null || trails)) return;
+    resting.set(false);
+    watchRef.current?.setActive(true);
+  }, [live, pill, trails, streaming, resting]);
   useLayoutEffect(() => {
     if (!pill) return;
     pill.taken = true;
@@ -132,14 +181,30 @@ export function useReplyMorph(offered: ReplyPill | null, radius: number) {
   const surface = useAnimatedStyle(() => {
     const from = start.get();
     const p = progress.get();
-    if (!from) return { opacity: p, left: 0, top: 0, right: 0, bottom: 0, borderRadius: radius, borderWidth: 0 };
-    const shape = morphShape(from, box.get() ?? from, p, STATUS_PILL.radius, radius);
+    const now = box.get();
+    const shown = shownSize(shownWidth.get(), shownHeight.get());
+    const trail = morphTrail(now, shown);
+    if (!from) {
+      const entering = pill ? null : appear?.get();
+      return {
+        opacity: entering ? entering.opacity : p,
+        transform: [{ scale: entering ? entering.scale : 1 }],
+        left: 0,
+        top: 0,
+        right: trail.right,
+        bottom: trail.bottom,
+        borderRadius: radius,
+        borderWidth: 0,
+      };
+    }
+    const shape = morphShape(from, shown ?? now ?? from, p, STATUS_PILL.radius, radius);
     return {
       opacity: 1,
+      transform: [{ scale: 1 }],
       left: shape.left,
       top: shape.top,
-      right: shape.right,
-      bottom: shape.bottom,
+      right: shape.right + trail.right,
+      bottom: shape.bottom + trail.bottom,
       borderRadius: shape.radius,
       borderWidth: 1 - morphGrowth(p),
     };
@@ -165,8 +230,8 @@ export function useReplyMorph(offered: ReplyPill | null, radius: number) {
         </Typography.Paragraph>
       </Animated.View>
     ) : null;
-  const active = pill !== null;
-  const words = { progress, start, box, radius, morphing: active && morphing };
+  const active = pill !== null || trails;
+  const words = { progress, start, box, shownWidth, shownHeight, radius, clips: active };
   return { active, morphing: active && morphing, rootRef, surface, words, label };
 }
 
@@ -184,28 +249,32 @@ export function ReplyMorphWords({
   // The bubble's padding. The layers have the bubble's own size, so its words are padded in here.
   className?: string;
 }>) {
-  const { progress, start, box, radius, morphing } = morph;
+  const { progress, start, box, shownWidth, shownHeight, radius, clips } = morph;
   const scale = PixelRatio.get();
   const firstLine = FIRST_LINE_PADDING + FIRST_LINE_TEXT * useFontScale();
   const clip = useDerivedValue<Clip>(() => {
     const from = start.get();
-    const now = box.get() ?? from ?? NO_SIZE;
-    const shape = morphWordsClip(from, now, progress.get(), STATUS_PILL.radius, radius, scale);
+    const kept = box.get();
+    const shown = shownSize(shownWidth.get(), shownHeight.get());
+    const now = shown ?? kept ?? from ?? NO_SIZE;
+    const trail = morphTrail(kept, shown);
+    const shape = morphWordsClip(from, now, progress.get(), STATUS_PILL.radius, radius, scale, trail);
     return { radius: shape.radius, shifts: morphClipShifts(shape) };
   });
   const shown = useAnimatedStyle(() => {
     const from = start.get();
     const shift = clip.get().shifts[4];
+    const now = shownSize(shownWidth.get(), shownHeight.get()) ?? box.get() ?? from ?? NO_SIZE;
     return {
-      opacity: morphWordsOpacity(from, box.get() ?? from ?? NO_SIZE, progress.get(), firstLine),
+      opacity: morphWordsOpacity(from, now, progress.get(), firstLine),
       transform: [{ translateX: shift?.x ?? 0 }, { translateY: shift?.y ?? 0 }],
     };
   });
   return (
-    <ClipLayer clip={clip} index={0} clips={morphing}>
-      <ClipLayer clip={clip} index={1} clips={morphing}>
-        <ClipLayer clip={clip} index={2} clips={morphing}>
-          <ClipLayer clip={clip} index={3} clips={morphing}>
+    <ClipLayer clip={clip} index={0} clips={clips}>
+      <ClipLayer clip={clip} index={1} clips={clips}>
+        <ClipLayer clip={clip} index={2} clips={clips}>
+          <ClipLayer clip={clip} index={3} clips={clips}>
             <Animated.View className={className} style={shown}>
               {children}
             </Animated.View>

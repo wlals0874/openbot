@@ -3,6 +3,7 @@ import {
   MORPH_GROW_END,
   MORPH_GROW_START,
   MORPH_LABEL_END,
+  MORPH_RISE_LAG,
   type MorphInsets,
   type MorphSize,
   type MorphStart,
@@ -15,8 +16,10 @@ import {
   morphInsets,
   morphLabelOpacity,
   morphRadius,
+  morphRise,
   morphShape,
   morphTextOpacity,
+  morphTrail,
   morphWordsClip,
   morphWordsOpacity,
   pillMinWidth,
@@ -102,12 +105,12 @@ describe("reply morph", () => {
     const flush = { left: 0, top: 0, right: 210, bottom: 570 };
     // Large type: the first line needs 12 + 44, more than the pill's 30.
     const large = 12 + 44;
-    const early = MORPH_GROW_START + 0.005;
-    expect(30 + 570 * morphGrowth(early)).toBeLessThan(large);
+    const early = MORPH_GROW_START + MORPH_RISE_LAG + 0.005;
+    expect(30 + 570 * morphRise(early)).toBeLessThan(large);
     expect(morphTextOpacity(early, flush, large, 600)).toBe(0);
     expect(morphTextOpacity(early, flush, 12 + 14, 600)).toBeGreaterThan(0);
-    const later = MORPH_GROW_START + 0.05;
-    expect(30 + 570 * morphGrowth(later)).toBeGreaterThan(large);
+    const later = MORPH_GROW_START + MORPH_RISE_LAG + 0.05;
+    expect(30 + 570 * morphRise(later)).toBeGreaterThan(large);
     expect(morphTextOpacity(later, flush, large, 600)).toBeGreaterThan(0);
     expect(morphTextOpacity(0.95, flush, large, 600)).toBe(1);
   });
@@ -115,7 +118,8 @@ describe("reply morph", () => {
 
 const PILL_RADIUS = 14;
 const BUBBLE_RADIUS = 22;
-const MARKS = [0, 0.2, 0.3, 0.7, 0.95, 1];
+const GROWN = MORPH_GROW_END + MORPH_RISE_LAG;
+const MARKS = [0, MORPH_GROW_START, 0.3, GROWN, 0.95, 1];
 
 // What four layers of the bubble's size, each moved by its shift inside the one before, leave to see.
 function seen(shifts: { x: number; y: number }[], size: MorphSize) {
@@ -193,7 +197,7 @@ describe("reply morph words", () => {
         expect(view.bottom).toBeCloseTo(size.height - frame.bottom, 9);
       }
       // Grown, the surface is the bubble and its clip is the bubble's own.
-      expect(morphWordsClip(start, size, 0.7, PILL_RADIUS, BUBBLE_RADIUS)).toEqual({
+      expect(morphWordsClip(start, size, GROWN, PILL_RADIUS, BUBBLE_RADIUS)).toEqual({
         left: 0,
         top: 0,
         right: 0,
@@ -208,15 +212,15 @@ describe("reply morph words", () => {
     const start = startOf({ x: 0, y: 0, width: 90, height: 30 }, size);
     const clip = morphWordsClip(start, size, 0.3, PILL_RADIUS, BUBBLE_RADIUS);
     const view = seen(morphClipShifts(clip), size);
-    // The surface is about 308 high and 192 wide here, and the words are already a little visible.
-    expect(view.bottom - view.top).toBeCloseTo(308.16, 2);
-    expect(view.right - view.left).toBeCloseTo(192.48, 2);
+    expect(view.bottom - view.top).toBeCloseTo(373.27, 2);
+    expect(view.right - view.left).toBeCloseTo(267.03, 2);
+    expect((view.right - view.left - 90) / 210).toBeGreaterThan((view.bottom - view.top - 30) / 570);
     expect(morphWordsOpacity(start, size, 0.3, 34)).toBeGreaterThan(0.1);
     // Before it grows the surface is the pill, and the words are not shown at all.
-    const pill = seen(morphClipShifts(morphWordsClip(start, size, 0.2, PILL_RADIUS, BUBBLE_RADIUS)), size);
+    const pill = seen(morphClipShifts(morphWordsClip(start, size, MORPH_GROW_START, PILL_RADIUS, BUBBLE_RADIUS)), size);
     expect(pill.bottom - pill.top).toBe(30);
     expect(pill.right - pill.left).toBe(90);
-    expect(morphWordsOpacity(start, size, 0.2, 34)).toBe(0);
+    expect(morphWordsOpacity(start, size, MORPH_GROW_START, 34)).toBe(0);
   });
 
   it("follows a reply that gets more words on the way, without starting over", () => {
@@ -224,7 +228,7 @@ describe("reply morph words", () => {
     const start = startOf({ x: 0, y: 0, width: 90, height: 30 }, first);
     const grown = { width: 300, height: 400 };
     // The pill keeps its size where it stands: the new room is all to its far edges.
-    const still = morphShape(start, grown, 0.2, PILL_RADIUS, BUBBLE_RADIUS);
+    const still = morphShape(start, grown, MORPH_GROW_START, PILL_RADIUS, BUBBLE_RADIUS);
     expect(grown.width - still.left - still.right).toBe(90);
     expect(grown.height - still.top - still.bottom).toBe(30);
     for (const progress of MARKS) {
@@ -289,5 +293,41 @@ describe("reply morph words", () => {
       expect(seen(morphClipShifts(clip), size)).toMatchObject({ left: 0, top: 0, right: 280, bottom: 112 });
       expect(morphWordsOpacity(null, size, progress, 34)).toBe(progress);
     }
+  });
+
+  it("keeps the words to a surface that trails a growing bubble, and lets go once it catches up", () => {
+    const box = { width: 300, height: 140 };
+    const trail = morphTrail(box, { width: 260, height: 112 });
+    expect(trail).toEqual({ right: 40, bottom: 28 });
+    expect(morphTrail(box, { width: 320, height: 160 })).toEqual({ right: 0, bottom: 0 });
+    expect(morphTrail(box, null)).toEqual({ right: 0, bottom: 0 });
+    const clip = morphWordsClip(null, box, 1, PILL_RADIUS, BUBBLE_RADIUS, 0, trail);
+    expect(clip).toEqual({ left: 0, top: 0, right: 40, bottom: 28, radius: BUBBLE_RADIUS });
+    const view = seen(morphClipShifts(clip), box);
+    expect(view).toMatchObject({ left: 0, top: 0, right: 260, bottom: 112 });
+    expect(view.words).toEqual({ x: expect.closeTo(0, 9), y: expect.closeTo(0, 9) });
+    const start = startOf({ x: 0, y: 0, width: 90, height: 30 }, box);
+    const during = morphWordsClip(start, box, 0.3, PILL_RADIUS, BUBBLE_RADIUS, 0, trail);
+    const plain = morphWordsClip(start, box, 0.3, PILL_RADIUS, BUBBLE_RADIUS);
+    expect(during.right).toBeCloseTo(plain.right + 40, 9);
+    expect(during.bottom).toBeCloseTo(plain.bottom + 28, 9);
+    expect(morphWordsClip(null, box, 1, PILL_RADIUS, BUBBLE_RADIUS, 0, morphTrail(box, box))).toEqual({
+      left: 0,
+      top: 0,
+      right: 0,
+      bottom: 0,
+      radius: 0,
+    });
+  });
+
+  it("widens the surface before it follows down, on the chat's ease-out curve", () => {
+    expect(morphRise(MORPH_GROW_START + MORPH_RISE_LAG)).toBeCloseTo(0, 9);
+    expect(morphGrowth(MORPH_GROW_START + MORPH_RISE_LAG)).toBeGreaterThan(0.3);
+    expect(morphRise(GROWN)).toBe(1);
+    const half = MORPH_GROW_START + (MORPH_GROW_END - MORPH_GROW_START) / 2;
+    expect(morphGrowth(half)).toBeGreaterThan(0.85);
+    const insets = { left: 40, top: 20, right: 100, bottom: 60 };
+    const frame = morphFrame(insets, 0.5, 0.25);
+    expect(frame).toEqual({ left: 20, top: 15, right: 50, bottom: 45 });
   });
 });

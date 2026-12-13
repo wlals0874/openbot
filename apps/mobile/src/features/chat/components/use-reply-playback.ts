@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
 import { diag } from "@/shared/lib/diag-log";
+import { CHAT_MOTION } from "../model/chat-motion-tokens";
 import { REPLY_CATCH_UP_STEP_MS, replyCatchUpStep } from "../model/reply-catch-up";
 import type { createReplyReveal } from "../model/reply-reveal";
 import { REPLY_FLUSH_AFTER_MS, replyFlushes, replyWordDelay } from "../model/reply-reveal";
@@ -42,7 +43,7 @@ function resumable(playback: ReplyPlayback | undefined, total: number) {
   return position > 0 && position < total;
 }
 
-export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, playback?: ReplyPlayback) {
+export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, playback?: ReplyPlayback, whole = false) {
   const unfinished = resumable(playback, plan.words.length);
   const [resumed, setResumed] = useState(false);
   const enabled = Boolean(playback?.enabled || (playback?.active && (unfinished || resumed)));
@@ -92,6 +93,19 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
     };
     const tick = () => {
       const words = currentPlan.current.words;
+      if (whole) {
+        if (position < words.length) {
+          played = true;
+          show(words.length);
+          callbacks.current?.onWord(words[position - 1] ?? "", position - 1);
+        } else if (callbacks.current?.complete) {
+          if (played) callbacks.current.onComplete();
+          setResumed(false);
+          return;
+        }
+        schedule(CHAT_MOTION.streamStep);
+        return;
+      }
       const late = Date.now() - due;
       ticks += 1;
       lateTotal += Math.max(0, late);
@@ -151,7 +165,7 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
     };
     timer = setTimeout(tick, 32);
     return () => clearTimeout(timer);
-  }, [enabled, id, progress]);
+  }, [enabled, id, progress, whole]);
   const shownWords = enabled || held ? visible : plan.words.length;
   useEffect(() => {
     if (id) perfMarks.replyVisible(id, shownWords, plan.words.length);

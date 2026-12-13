@@ -22,7 +22,15 @@ import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { type MobileText, useText } from "@/shared/lib/text";
 import { lineDirectionStyle, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import type { QueuedUpload } from "../context/queued-messages-context";
-import { COMPOSER_CARD_IN, COMPOSER_CARD_OUT } from "../model/chat-motion-tokens";
+import {
+  CHAT_CURVE,
+  CHAT_MOTION,
+  COMPOSER_CARD_IN,
+  COMPOSER_CARD_OUT,
+  QUEUE_NEXT_IN,
+  QUEUE_RELEASE_OUT,
+  REDUCED_FADE_IN,
+} from "../model/chat-motion-tokens";
 import { queuedMessageLocks, queuedMessagePreview } from "../model/queued-message-view";
 import { ChatGlassButton } from "./chat-glass-icon-button";
 import type { ChatQueueController } from "./use-chat-queue";
@@ -30,8 +38,7 @@ import type { ChatQueueController } from "./use-chat-queue";
 const NEXT_HEIGHT = 44;
 const MORE_HEIGHT = 36;
 const RADIUS = NEXT_HEIGHT / 2;
-const GROW_MS = 280;
-const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
+const GROW_EASE = cubicBezier(...CHAT_CURVE.easeOut);
 
 interface ChatQueueButtonProps {
   queue: ChatQueueController;
@@ -142,13 +149,15 @@ function ChatQueueCard({
     holdLabel ??
     (rest > 0 ? t("mobile.chat.queue.more", { count: rest }) : waiting ? t("mobile.chat.queue.repliesTitle") : null);
   const [shownMoreLabel, setShownMoreLabel] = useState(moreLabel);
+  const [firstKey] = useState(next?.id ?? "pending");
+  const previewKey = next?.id ?? "pending";
   if (moreLabel && moreLabel !== shownMoreLabel) setShownMoreLabel(moreLabel);
   const finish = (action: Promise<boolean>) => {
     void action.then((done) => void haptics.notification(done ? "success" : "error"));
   };
   const transition = {
-    transitionDuration: reducedMotion ? 0 : GROW_MS,
-    transitionTimingFunction: EASE_OUT,
+    transitionDuration: reducedMotion ? 0 : CHAT_MOTION.queueGrow,
+    transitionTimingFunction: GROW_EASE,
   };
   return (
     <Animated.View
@@ -188,14 +197,16 @@ function ChatQueueCard({
             onPress={() => openSheet(queue.chatId)}
           >
             <Clock color={muted} size={16} />
-            <Typography.Paragraph
-              type="body-sm"
-              numberOfLines={1}
+            <Animated.View
+              key={previewKey}
+              entering={previewKey === firstKey ? undefined : reducedMotion ? REDUCED_FADE_IN : QUEUE_NEXT_IN}
+              exiting={reducedMotion ? undefined : QUEUE_RELEASE_OUT}
               className="min-w-0 flex-1"
-              style={lineDirectionStyle(preview)}
             >
-              {preview}
-            </Typography.Paragraph>
+              <Typography.Paragraph type="body-sm" numberOfLines={1} style={lineDirectionStyle(preview)}>
+                {preview}
+              </Typography.Paragraph>
+            </Animated.View>
           </Pressable>
           {queue.activeTurnId ? (
             <CardAction

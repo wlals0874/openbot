@@ -1,16 +1,23 @@
 import { Easing, FadeIn, FadeOut, Keyframe, ReduceMotion } from "react-native-reanimated";
+import { CHAT_CURVE } from "./chat-motion-curves";
+
+export { CHAT_CURVE, CHAT_MORPH } from "./chat-motion-curves";
 
 // One set of timings for everything that moves in a chat, so sends, replies, the latest button and
 // the composer share one rhythm. Curves decelerate without overshoot. The scroll view interpolates changes in content height on the UI thread.
-export const CHAT_EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
-export const CHAT_EASE_IN_OUT = Easing.bezier(0.45, 0, 0.25, 1);
+export const CHAT_EASE_OUT = Easing.bezier(...CHAT_CURVE.easeOut);
+export const CHAT_EASE_IN_OUT = Easing.bezier(...CHAT_CURVE.easeInOut);
 
 export const CHAT_MOTION = {
   bubbleIn: 220,
   sendPush: 300,
   batch: 320,
   composerResize: 240,
-  replyMorph: 260,
+  replyMorph: 340,
+  replyAppear: 260,
+  queueRelease: 220,
+  queueGrow: 280,
+  streamStep: 200,
   streamGrow: 120,
   latestIn: 180,
   latestOut: 130,
@@ -81,6 +88,18 @@ export const COMPOSER_CARD_IN = new Keyframe({
 })
   .duration(CHAT_MOTION.latestIn)
   .reduceMotion(ReduceMotion.System);
+export const QUEUE_RELEASE_OUT = new Keyframe({
+  0: { opacity: 1, transform: [{ translateY: 0 }] },
+  100: { opacity: 0, transform: [{ translateY: -2 * COMPOSER_CARD_RISE }], easing: CHAT_EASE_OUT },
+})
+  .duration(CHAT_MOTION.queueRelease)
+  .reduceMotion(ReduceMotion.System);
+export const QUEUE_NEXT_IN = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: COMPOSER_CARD_RISE }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }], easing: CHAT_EASE_OUT },
+})
+  .duration(CHAT_MOTION.queueRelease)
+  .reduceMotion(ReduceMotion.System);
 export const COMPOSER_CARD_OUT = new Keyframe({
   0: { opacity: 1 },
   100: { opacity: 0, easing: CHAT_EASE_IN_OUT },
@@ -94,6 +113,16 @@ export const CHAT_SCALE = {
   latestFrom: 0.85,
   latestPressed: 1.12,
 } as const;
+
+export const ROW_ORIGIN = { transformOrigin: "0% 0%" } as const;
+export const ROW_IN = new Keyframe({
+  0: { opacity: 0, transform: [{ scale: CHAT_SCALE.bubbleFrom }] },
+  100: { opacity: 1, transform: [{ scale: 1 }], easing: CHAT_EASE_OUT },
+})
+  .duration(CHAT_MOTION.replyAppear)
+  .reduceMotion(ReduceMotion.System);
+export const ROW_SWAP_IN = FadeIn.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
+export const ROW_SWAP_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
 
 // Hysteresis for the latest button: it appears once the end is this far away and hides only when
 // the end is this close again, so small drifts near the end don't make it blink.

@@ -3,22 +3,23 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { type ReactNode, useState } from "react";
 import { type AccessibilityState, Pressable, View } from "react-native";
-import Animated, { cubicBezier, FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, { cubicBezier } from "react-native-reanimated";
 import { useCSSVariable } from "uniwind";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
-import { CHAT_EASE_OUT, SEND_SHARPEN_MS } from "../model/chat-motion-tokens";
+import { REDUCED_FADE_IN, ROW_IN, ROW_ORIGIN } from "../model/chat-motion-tokens";
 
 export const ACTIVITY_ICON_SIZE = 14;
 export const CHEVRON_SIZE = 12;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
-// A line that joins a live turn fades in where the list push puts it, so it only fades. A line that
-// was there when the chat opened or that came in a batch shows as it is.
-const LINE_IN = FadeIn.duration(SEND_SHARPEN_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.System);
-
 export function ActivityLineIn({ fade, children }: { fade: boolean; children: ReactNode }) {
-  return <Animated.View entering={fade ? LINE_IN : undefined}>{children}</Animated.View>;
+  const reducedMotion = useReducedMotion();
+  return (
+    <Animated.View entering={fade ? (reducedMotion ? REDUCED_FADE_IN : ROW_IN) : undefined} style={ROW_ORIGIN}>
+      {children}
+    </Animated.View>
+  );
 }
 
 export type ActivityColors = {

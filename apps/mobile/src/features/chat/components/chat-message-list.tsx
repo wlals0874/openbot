@@ -55,6 +55,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withDelay,
   withSequence,
@@ -126,6 +127,7 @@ import {
   CHAT_SCALE,
   REDUCED_FADE_IN,
   REDUCED_FADE_MS,
+  REPLY_SURFACE_MORPH,
   REPLY_TEXT_REVEAL,
   WAITING_HANDOFF_MS,
   WAITING_OUT,
@@ -262,7 +264,7 @@ const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, 
 const userEntrance = (delay: number) => FadeIn.delay(delay).duration(REDUCED_FADE_MS).reduceMotion(ReduceMotion.Never);
 // The reply bubble grows out of the waiting row: its surface fades in from slightly small at the
 // corner nearest the avatar.
-const REPLY_APPEAR = { duration: CHAT_MOTION.replyMorph, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
+const REPLY_APPEAR = { duration: CHAT_MOTION.replyAppear, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
 const REPLY_ORIGIN = { transformOrigin: "0% 0%" } as const;
 const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 // A reply waiting for its first word, or handing over from its waiting row, takes no room: words
@@ -297,9 +299,11 @@ function ChatBubble({
   fill,
   flightId,
   pill = null,
+  streaming = false,
 }: PropsWithChildren<{
   agent: boolean;
   flightId?: string;
+  streaming?: boolean;
   // The waiting row's status surface this reply takes over from: its backdrop grows out of it.
   pill?: ReplyPill | null;
   fill: string | undefined;
@@ -314,15 +318,25 @@ function ChatBubble({
   }, [collapsed, shown]);
   // A reply rising from the composer fills in on its clock, as a sent bubble does; it doesn't grow.
   const emergeFill = useEmergeFill();
-  const background = useAnimatedStyle(() => {
-    if (emergeFill) return { opacity: emergeFillOpacity(emergeFill.get()), transform: [{ scale: 1 }] };
+  const appear = useDerivedValue(() => {
+    if (emergeFill) return { opacity: emergeFillOpacity(emergeFill.get()), scale: 1 };
     return {
       opacity: shown.get(),
-      transform: [{ scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get() }],
+      scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get(),
     };
   });
+  const background = useAnimatedStyle(() => {
+    const now = appear.get();
+    return { opacity: now.opacity, transform: [{ scale: now.scale }] };
+  });
   // A reply that grows out of its waiting row's surface takes that one entrance instead of the two above.
-  const morph = useReplyMorph(agent && !flightId ? pill : null, BUBBLE_CORNER.borderRadius);
+  const morph = useReplyMorph(
+    agent && !flightId ? pill : null,
+    BUBBLE_CORNER.borderRadius,
+    agent && !flightId && streaming && !reducedMotion,
+    streaming,
+    appear,
+  );
   // Its words are clipped to the growing surface by layers of the bubble's own size (ReplyMorphWords),
   // so the padding moves from the bubble onto the words inside them. The layout is the same.
   const padded = morph.active && className.includes(BUBBLE_PADDING);
@@ -954,6 +968,7 @@ const MessageRow = memo(function MessageRow({
           fill={plainBubbleFill}
           collapsed={waiting}
           pill={key === undefined ? pill : null}
+          streaming={key === undefined && message.streaming}
           flightId={key === undefined && !selecting ? flightId : undefined}
           className={
             message.author === "user"
@@ -1034,7 +1049,7 @@ const MessageRow = memo(function MessageRow({
     ) : message.kind === "notice" ? (
       <NoticeRow key={message.id} message={message} />
     ) : message.kind === "compaction" ? (
-      <CompactionRow key={message.id} message={message} />
+      <CompactionRow key={message.id} message={message} entering={entrance} />
     ) : message.kind === "activity-group" ? (
       <ChatActivityGroup
         key={message.id}
@@ -1079,7 +1094,7 @@ const MessageRow = memo(function MessageRow({
               : reducedMotion
                 ? REDUCED_FADE_IN
                 : FadeIn.delay(delay)
-                    .duration(CHAT_MOTION.replyMorph)
+                    .duration(CHAT_MOTION.replyAppear)
                     .easing(CHAT_EASE_OUT)
                     .reduceMotion(ReduceMotion.System)
             : undefined
@@ -2221,7 +2236,8 @@ export const ChatMessageList = memo(function ChatMessageList({
     [latestMessages],
   );
   const remoteContent = useRemoteChatContent(target.serverId);
-  const playbackActive = animationActive && textReveal && !screenReaderEnabled;
+  const playbackActive =
+    animationActive && (textReveal || (REPLY_SURFACE_MORPH && !reducedMotion)) && !screenReaderEnabled;
   const playbackResumes = playbackShown && textReveal && !screenReaderEnabled;
   const playbackPaused = !playbackShown && textReveal && !screenReaderEnabled;
   const shared = useMemo<MessageRowShared>(

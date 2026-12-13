@@ -34,7 +34,8 @@ import {
   CHAT_MOTION,
   REDUCED_FADE_IN,
   REPLY_SURFACE_MORPH,
-  SEND_SHARPEN_MS,
+  ROW_IN,
+  ROW_ORIGIN,
   STATUS_PILL,
 } from "../model/chat-motion-tokens";
 import { pillMinWidth } from "../model/reply-morph";
@@ -57,8 +58,6 @@ import { ThinkingTextGradient } from "./thinking-text-gradient";
 
 const LABEL_LINES = 2;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
-// The row rises into view with the list from under the composer, so it only fades in.
-const ACTIVITY_IN = FadeIn.duration(SEND_SHARPEN_MS).reduceMotion(ReduceMotion.Never);
 // When the label changes, the old words fade out where they stand while the new ones fade in over
 // them on the same curve. A leaving view is drawn outside the layout, so the two never stack; a
 // change of height reaches the list as content growth and moves on its follow curve.
@@ -228,7 +227,7 @@ export function ChatActivityRow({
     };
   }, [entries, leaving, key, token, label, foreground, place]);
   return (
-    <Animated.View entering={reducedMotion ? REDUCED_FADE_IN : ACTIVITY_IN}>
+    <Animated.View entering={reducedMotion ? REDUCED_FADE_IN : ROW_IN} style={ROW_ORIGIN}>
       <Pressable
         accessible
         accessibilityLiveRegion="polite"

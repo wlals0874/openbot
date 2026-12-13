@@ -44,6 +44,7 @@ import { chatContentIsVisible } from "../model/chat-layout";
 import {
   createMotionQueue,
   keyboardRideOffset,
+  libraryFollowsEnd,
   liftFreeze,
   type MotionRequest,
   mergeMotion,
@@ -447,6 +448,9 @@ export function useChatMotion(
   const followsEnd = !touching.current && endFollow;
   const nativeEnd = useRef(followsEnd);
   nativeEnd.current = followsEnd;
+  const libraryEnd = libraryFollowsEnd(followsEnd, !historyVisible || (openingFollow && !holdOpening));
+  const engineEnd = useRef(false);
+  engineEnd.current = followsEnd && !libraryEnd;
   const endFollowNow = useRef(endFollow);
   endFollowNow.current = endFollow;
   const setTouch = useCallback((down: boolean) => {
@@ -557,7 +561,7 @@ export function useChatMotion(
       if (!followLatest.current && request.owner !== "anchor") return;
       const target = motionTarget(request, endOffset(), scrollOffset.get());
       if (target === null) return;
-      const native = nativeEnd.current;
+      const native = engineEnd.current;
       scheduleOnUI(() => {
         "worklet";
         if (revision.get() !== epoch) return;
@@ -657,7 +661,7 @@ export function useChatMotion(
     [queue, applyMotion],
   );
   placeAfterLayout.current = () => {
-    if (shown.current && !pending.current && nativeEnd.current) moveTo({ owner: "resize", push: false });
+    if (shown.current && !pending.current && engineEnd.current) moveTo({ owner: "resize", push: false });
   };
   useAnimatedReaction(
     () =>
@@ -978,7 +982,7 @@ export function useChatMotion(
       // on the first change of the content, which can be the composer or a row far above. When they
       // fit after all and the person hasn't moved the list, it goes on to the end.
       if (recheckArrival()) return;
-      if (nativeEnd.current && (!(growth.current || sendPinned.current) || height <= previous)) {
+      if (engineEnd.current && (!(growth.current || sendPinned.current) || height <= previous)) {
         moveTo({ owner: "growth", push: false });
         return;
       }
@@ -1724,6 +1728,7 @@ export function useChatMotion(
       // the composer stays above it. Near an edge it moves only as far as the content allows.
       keyboardLiftBehavior: "always" as const,
       followsEnd,
+      libraryEnd,
       scrollOffset,
       moving,
       momentum,
@@ -1780,6 +1785,7 @@ export function useChatMotion(
       keyboardHeight,
       keyboardProgress,
       followsEnd,
+      libraryEnd,
       scrollOffset,
       moving,
       momentum,

@@ -121,7 +121,6 @@ import {
   firstChatRowOf,
   indexChatMessages,
 } from "@/features/chat/model/chat-messages";
-import { libraryFollowsEnd } from "@/features/chat/model/chat-motion-policy";
 import {
   CHAT_EASE_OUT,
   CHAT_MOTION,
@@ -2753,6 +2752,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     listRef,
     startsAtEnd: listStartsAtEnd,
     followsEnd,
+    libraryEnd,
     insetHeight,
     liftFrozen,
     keyboardLiftBehavior,
@@ -2996,7 +2996,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         refScrollView={motion.scrollViewRef}
         decelerationRate="normal"
         maintainVisibleContentPosition={keepPosition}
-        maintainScrollAtEnd={libraryFollowsEnd(followsEnd, historyVisible) ? FOLLOW_END : false}
+        maintainScrollAtEnd={libraryEnd ? FOLLOW_END : false}
         sharedValues={sharedValues}
         contentInsetEndAdjustment={insetHeight}
         freeze={liftFrozen}
@@ -3036,8 +3036,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       drawDistance,
       listStartsAtEnd,
       motion.scrollViewRef,
-      followsEnd,
-      historyVisible,
+      libraryEnd,
       sharedValues,
       insetHeight,
       liftFrozen,

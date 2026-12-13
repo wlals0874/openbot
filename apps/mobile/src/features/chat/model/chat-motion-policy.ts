@@ -42,8 +42,8 @@ export function liftFreeze(state: {
   return (state.moving && state.pushing) || state.sendHold || state.keyboardRide || state.insetHold;
 }
 
-export function libraryFollowsEnd(followsEnd: boolean, visible: boolean) {
-  return followsEnd && !visible;
+export function libraryFollowsEnd(followsEnd: boolean, settling: boolean) {
+  return followsEnd && settling;
 }
 
 export function keyboardRideOffset(

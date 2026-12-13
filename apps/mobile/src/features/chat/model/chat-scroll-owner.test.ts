@@ -4,10 +4,10 @@ import { libraryFollowsEnd, liftFreeze, motionDriver } from "./chat-motion-polic
 const rest = { moving: false, pushing: false, sendHold: false, keyboardRide: false, insetHold: false };
 
 describe("one writer of the list offset", () => {
-  it("lets the library follow the end only while the list is still hidden", () => {
-    expect(libraryFollowsEnd(true, false)).toBe(true);
-    expect(libraryFollowsEnd(true, true)).toBe(false);
-    expect(libraryFollowsEnd(false, false)).toBe(false);
+  it("lets the library follow the end only while an opening settles", () => {
+    expect(libraryFollowsEnd(true, true)).toBe(true);
+    expect(libraryFollowsEnd(true, false)).toBe(false);
+    expect(libraryFollowsEnd(false, true)).toBe(false);
   });
 
   it("places at the end itself while it follows and nothing of ours moves", () => {

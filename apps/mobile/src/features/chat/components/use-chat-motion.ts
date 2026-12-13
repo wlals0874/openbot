@@ -17,7 +17,7 @@ import { perfMarks } from "@/features/screen-metrics/perf-marks";
 import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
-import { arrivalDestination, latestButtonVisible } from "../model/chat-arrival-policy";
+import { arrivalStop, latestButtonVisible } from "../model/chat-arrival-policy";
 import { chatContentIsVisible } from "../model/chat-layout";
 import {
   createMotionQueue,
@@ -203,6 +203,13 @@ export function useChatMotion(
   const [latestGeneration, setLatestGeneration] = useState(0);
 
   const arrivalFrame = useRef<number | null>(null);
+  // The rows reading may start from while replies arrive and grow, in order. The list follows the end
+  // only until what came since the first of them is taller than the room.
+  const readGuard = useRef<readonly string[]>([]);
+  // The guard the person left behind by going to the latest message: it no longer stops the list.
+  const guardReleased = useRef<string | null>(null);
+  // An arrival that stopped on rows not yet measured is read once more when the list lays out.
+  const arrivalRecheck = useRef<number | null>(null);
 
   const measurements = useRef({ viewport: 0, content: 0, composer: 0 });
   const [placedWithRows, setPlacedWithRows] = useState<boolean | null>(null);
@@ -687,23 +694,72 @@ export function useChatMotion(
   const replyUnfolds = useCallback(() => {
     sendUntil.current = Math.max(sendUntil.current, Date.now() + REPLY_UNFOLD_MS);
   }, []);
+  const guardReading = useCallback((ids: readonly string[]) => {
+    readGuard.current = ids;
+  }, []);
+  // Where the list has to stop so the first line of what arrived stays in view, or null.
+  const readingStop = useCallback(
+    (end: number, ids: readonly string[] = readGuard.current) => {
+      const list = listRef.current;
+      const state = list?.getState();
+      if (!list || !state || !ids.length || ids.join() === guardReleased.current) return null;
+      // Where the rows are laid out, from the list itself: a row still rising or filling in draws
+      // away from its place, but its place doesn't move. positionAtIndex excludes list padding and
+      // the history header.
+      const firsts = ids.map((key) => {
+        const at = state.indexByKey(key);
+        if (at === undefined) return Number.NaN;
+        const anchor = list.anchorVisibleContent({ key, hold: false });
+        return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
+      });
+      return arrivalStop(end, firsts, header, FOCUS_GAP, state.scroll);
+    },
+    [header],
+  );
+  // Stopped at the first line, the list stays there while the rest arrives, also after a send.
+  const stopReading = useCallback(
+    (offset: number) => {
+      growth.current = false;
+      sendPinned.current = false;
+      // A stopped list can hide the last row even inside the normal show threshold.
+      batchOverflow.set(true);
+      setUserScrolled(true);
+      setPinnedToLatest(false);
+      setFollowing(false);
+      moveTo({ owner: "anchor", push: true, offset });
+    },
+    [batchOverflow, moveTo, setFollowing],
+  );
   const onContentSizeChange = useCallback(
     (_width: number, height: number) => {
       const previous = measurements.current.content;
       measurements.current.content = height;
       content.set(height);
-      if (
-        !shown.current ||
-        !followLatest.current ||
-        !(growth.current || sendPinned.current) ||
-        height <= previous ||
-        pending.current ||
-        arrivalFrame.current !== null
-      )
+      const recheck = arrivalRecheck.current;
+      arrivalRecheck.current = null;
+      if (!shown.current || pending.current || arrivalFrame.current !== null) return;
+      // Rows that had no size when the list stopped for them are measured now. When they fit after
+      // all and the person hasn't moved the list, it goes on to the end.
+      if (recheck !== null && recheck === queue.generation() && !followLatest.current) {
+        if (readingStop(endOffset()) !== null) return;
+        diag("chat.arrival", { mode: "recheck", end: Math.round(endOffset()) });
+        growth.current = true;
+        batchOverflow.set(false);
+        setFollowing(true);
+        moveTo({ owner: "arrival", push: true });
         return;
+      }
+      if (!followLatest.current || !(growth.current || sendPinned.current) || height <= previous) return;
+      // A reply that grows past the room stops with its first line under the header.
+      const stop = readingStop(endOffset());
+      if (stop !== null) {
+        diag("chat.arrival", { mode: "grow-stop", target: Math.round(stop), end: Math.round(endOffset()) });
+        stopReading(stop);
+        return;
+      }
       moveTo({ owner: "growth", push: Date.now() < sendUntil.current });
     },
-    [content, moveTo],
+    [content, moveTo, queue, endOffset, readingStop, stopReading, batchOverflow, setFollowing],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -861,9 +917,10 @@ export function useChatMotion(
       if (distance === null) return;
       const far = latestButtonVisible(
         distance,
-        farFromLatestNow.get() || batchOverflow.get(),
+        farFromLatestNow.get(),
         LATEST_SHOW_DISTANCE,
         LATEST_HIDE_DISTANCE,
+        batchOverflow.get(),
       );
       if (far === farFromLatestNow.get()) return;
       farFromLatestNow.set(far);
@@ -990,6 +1047,8 @@ export function useChatMotion(
     if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
     thinkingJoin.current = null;
     sendPinned.current = true;
+    readGuard.current = [];
+    arrivalRecheck.current = null;
     setOpeningFollow(false);
     setPinnedToLatest(false);
     // A send from screens up glides the whole way down on the push curve. The rows on the way are
@@ -1168,6 +1227,7 @@ export function useChatMotion(
       invalidate();
       interrupted.set(false);
       growth.current = pin;
+      guardReleased.current = readGuard.current.join();
       diag("chat.returnToLatest", { pin });
       setFollowing(true);
       setPinnedToLatest(pin);
@@ -1198,6 +1258,9 @@ export function useChatMotion(
     dragging.set(false);
     momentum.set(false);
     sendPinned.current = false;
+    readGuard.current = [];
+    guardReleased.current = null;
+    arrivalRecheck.current = null;
     resumeAfterTap.current = false;
     dragFrom.current = null;
     resumeTouch();
@@ -1208,6 +1271,7 @@ export function useChatMotion(
     momentum.set(false);
     resumeTouch();
     growth.current = true;
+    guardReleased.current = readGuard.current.join();
     setFollowing(true);
     moveTo({ owner: "latest", push: true });
   }, [invalidate, momentum, moveTo, resumeTouch, setFollowing]);
@@ -1245,27 +1309,9 @@ export function useChatMotion(
           arrivalFrame.current = requestAnimationFrame(place);
           return;
         }
-        // Where the rows are laid out, from the list itself: a row still rising or filling in draws
-        // away from its place, but its place doesn't move. positionAtIndex excludes list padding and
-        // the history header.
-        const topOf = (key: string, at: number) => {
-          const anchor = list.anchorVisibleContent({ key, hold: false });
-          return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
-        };
-        const first = topOf(firstNewId, index);
+        const anchor = list.anchorVisibleContent({ key: firstNewId, hold: false });
+        const first = anchor ? state.scroll - anchor.offset : state.positionAtIndex(index) + header;
         if (!Number.isFinite(first)) return;
-        // Reading starts at the first of the candidates that is still below the top of the view. One
-        // that has already gone past it was read, or followed while it grew.
-        const top = header + FOCUS_GAP;
-        let readFrom: number | undefined;
-        for (const id of readFromIds) {
-          const at = state.indexByKey(id);
-          const anchor = at === undefined ? Number.NaN : topOf(id, at);
-          if (Number.isFinite(anchor) && anchor - top > state.scroll) {
-            readFrom = anchor;
-            break;
-          }
-        }
         // Native content-size callbacks can trail measured rows by a frame. Compute
         // the batch height from those rows, not an earlier footer or estimated size.
         const m = measurements.current;
@@ -1275,39 +1321,43 @@ export function useChatMotion(
           measured && arrivedSizes.length >= 3
             ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
             : endOffset();
-        // A single reply keeps the list on the end however tall it is, like a messenger.
-        if (readFrom === undefined) {
-          diag("chat.arrival", { mode: "end", scroll: Math.round(state.scroll), end: Math.round(endOffset()), frames });
-          growth.current = true;
-          batchOverflow.set(false);
-          moveTo({ owner: "arrival", push: true });
-          return;
-        }
-        const target = arrivalDestination(measured ? end : Number.POSITIVE_INFINITY, readFrom, top);
-        const fits = measured && end - target <= END_SLACK;
+        // Reading starts at the first of the candidates whose first line is still in view. One that
+        // has already gone past the header was read, or followed while it grew. Rows without a size
+        // can't be trusted to fit, so the list stops at the candidate until they are measured.
+        const hasCandidate = readFromIds.length > 0 && readFromIds.join() !== guardReleased.current;
+        const target = readingStop(measured || !hasCandidate ? end : Number.POSITIVE_INFINITY, readFromIds);
         diag("chat.arrival", {
-          mode: fits ? "fit" : "stop",
+          mode: target === null ? (hasCandidate ? "fit" : "end") : "stop",
           scroll: Math.round(state.scroll),
-          readFrom: Math.round(readFrom),
-          target: Math.round(target),
+          target: target === null ? null : Math.round(target),
           end: Math.round(end),
           room: Math.round(room),
           measured,
           frames,
         });
-        growth.current = fits;
-        // A stopped batch can hide the last row even inside the normal show threshold.
-        batchOverflow.set(!fits);
-        if (!fits) {
-          // Stopped at the first bubble, the list stays there while the rest arrives, also after a send.
-          sendPinned.current = false;
-          leaveLatest();
+        if (target === null) {
+          growth.current = true;
+          batchOverflow.set(false);
+          // A reply moves the list on the send's curve, whether it comes alone or in a batch.
+          moveTo({ owner: "arrival", push: true });
+          return;
         }
-        // A reply moves the list on the send's curve, whether it comes alone or in a batch.
-        moveTo({ owner: "anchor", push: true, offset: target });
+        if (!measured) arrivalRecheck.current = epoch;
+        stopReading(target);
       });
     },
-    [queue, batchOverflow, header, moveTo, endOffset, leaveLatest, keyboardDismissed, keyboardHeight, keyboardOffset],
+    [
+      queue,
+      batchOverflow,
+      header,
+      moveTo,
+      endOffset,
+      readingStop,
+      stopReading,
+      keyboardDismissed,
+      keyboardHeight,
+      keyboardOffset,
+    ],
   );
 
   return useMemo(
@@ -1359,6 +1409,7 @@ export function useChatMotion(
       scrollToLatest,
       pinToLatest,
       followArrival,
+      guardReading,
       openAt,
       returnToLatest,
       leaveForLatest,
@@ -1410,6 +1461,7 @@ export function useChatMotion(
       scrollToLatest,
       pinToLatest,
       followArrival,
+      guardReading,
       openAt,
       returnToLatest,
       leaveForLatest,

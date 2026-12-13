@@ -72,6 +72,7 @@ const ONE_LINE = 22 + 24;
 export function ComposerEmerge({
   rise = false,
   bloom = false,
+  morph = false,
   delay = 0,
   leaving = false,
   gone = false,
@@ -80,6 +81,9 @@ export function ComposerEmerge({
 }: PropsWithChildren<{
   rise?: boolean;
   bloom?: boolean;
+  // The reply's bubble grows out of the waiting row's surface (useReplyMorph), which is its whole
+  // entrance: the row is there from its first frame and neither fills in nor sharpens on top of it.
+  morph?: boolean;
   delay?: number;
   leaving?: boolean;
   gone?: boolean;
@@ -88,7 +92,7 @@ export function ComposerEmerge({
   const edge = useContext(ComposerEdgeContext);
   const reducedMotion = useReducedMotion();
   const anchorRef = useAnimatedRef<ViewInstance>();
-  const placed = useSharedValue(!edge);
+  const placed = useSharedValue(!edge || morph);
   const tries = useSharedValue(0);
   const shift = useSharedValue(0);
   const lift = useSharedValue(0);
@@ -166,6 +170,7 @@ export function ComposerEmerge({
         transform: [{ translateY: -shift.get() }],
       };
     }
+    if (morph) return { opacity: 1, transform: [{ translateY: lift.get() - shift.get() }, { scaleY: 1 }] };
     const since = elapsed.get();
     const soft = SHARPEN(Math.min(1, Math.max(0, since) / SEND_SHARPEN_MS));
     const from = squashFrom.get();

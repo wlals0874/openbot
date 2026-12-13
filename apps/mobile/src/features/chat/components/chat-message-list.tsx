@@ -63,7 +63,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useCSSVariable, useUniwind } from "uniwind";
 import { BloubAvatarThumbnail } from "@/features/agents/components/bloub-avatar";
 import { ChatActivityGroup } from "@/features/chat/components/chat-activity-group";
-import { ChatActivityRow, type ChatActivitySpec } from "@/features/chat/components/chat-activity-row";
+import {
+  ChatActivityRow,
+  type ChatActivitySpec,
+  type ReplyPill,
+  ReplyPillsContext,
+  replyPillFor,
+  useReplyPills,
+} from "@/features/chat/components/chat-activity-row";
 import { ChatAppSuggestion, ChatMcpSignIn } from "@/features/chat/components/chat-app-suggestion";
 import { type ApprovalDecision, ChatApprovalCard } from "@/features/chat/components/chat-approval-card";
 import {
@@ -100,6 +107,7 @@ import {
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
+import { PROTECT_SINGLE_LONG_REPLY } from "@/features/chat/model/chat-arrival-policy";
 import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import { chatListView } from "@/features/chat/model/chat-list-view";
 import {
@@ -193,6 +201,7 @@ import {
   emergeFillOpacity,
   useEmergeFill,
 } from "./composer-emerge";
+import { useReplyMorph } from "./reply-morph-surface";
 import { SendGhostContext, type SendGhostRegistration } from "./send-ghost";
 import { HistoryShownContext } from "./use-history-shown";
 import { KeptOpenContext } from "./use-kept-open";
@@ -253,6 +262,7 @@ const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
 // A reply waiting for its first word, or handing over from its waiting row, takes no room: words
 // that already arrived stay out of sight until it rises.
 const FOLDED = { height: 0, overflow: "hidden" } as const;
+const MORPH_ROOM = { overflow: "visible" } as const;
 
 const PHOTO_TARGET = { maxWidth: "100%" } as const;
 // Hidden until the photo flying from the composer lands on it, then shown in that same frame.
@@ -278,9 +288,12 @@ function ChatBubble({
   style,
   fill,
   flightId,
+  pill = null,
 }: PropsWithChildren<{
   agent: boolean;
   flightId?: string;
+  // The waiting row's status surface this reply takes over from: its backdrop grows out of it.
+  pill?: ReplyPill | null;
   fill: string | undefined;
   collapsed?: boolean;
   className: string;
@@ -300,6 +313,8 @@ function ChatBubble({
       transform: [{ scale: reducedMotion ? 1 : CHAT_SCALE.bubbleFrom + (1 - CHAT_SCALE.bubbleFrom) * shown.get() }],
     };
   });
+  // A reply that grows out of its waiting row's surface takes that one entrance instead of the two above.
+  const morph = useReplyMorph(agent && !flightId ? pill : null, BUBBLE_CORNER.borderRadius);
   const ghost = useContext(SendGhostContext);
   const targetRef = flightId ? ghost?.targetFor(flightId) : undefined;
   const snapshot = useLatest(children);
@@ -315,25 +330,34 @@ function ChatBubble({
   }, [flightId, register, snapshot]);
   return (
     <Animated.View
-      ref={targetRef}
-      collapsable={flightId ? false : undefined}
+      ref={morph.active ? morph.rootRef : targetRef}
+      collapsable={flightId || morph.active ? false : undefined}
       className={className}
-      style={[style, BUBBLE_CORNER, flightId ? hidesForGhost : undefined, collapsed ? FOLDED : undefined]}
+      style={[
+        style,
+        BUBBLE_CORNER,
+        flightId ? hidesForGhost : undefined,
+        // The surface starts on the pill, which can reach past a short reply.
+        morph.morphing ? MORPH_ROOM : undefined,
+        collapsed ? FOLDED : undefined,
+      ]}
     >
       {agent ? (
         <Animated.View
           pointerEvents="none"
-          className={fill ? undefined : "bg-control/60"}
+          className={morph.active ? `border-border ${fill ? "" : "bg-control/60"}` : fill ? undefined : "bg-control/60"}
           style={[
             BUBBLE_CORNER,
             StyleSheet.absoluteFill,
             REPLY_ORIGIN,
             fill ? { backgroundColor: fill } : null,
-            background,
+            morph.active ? morph.surface : background,
           ]}
-        />
+        >
+          {morph.label}
+        </Animated.View>
       ) : null}
-      {children}
+      {morph.active ? <Animated.View style={morph.words}>{children}</Animated.View> : children}
     </Animated.View>
   );
 }
@@ -698,6 +722,16 @@ const MessageRow = memo(function MessageRow({
     emerges.current = true;
   if (message.kind === "message" && message.author === "agent" && waiting) tookOver.current = true;
   const rises = emerges.current && !waiting;
+  // Decided once, on the frame the reply unfolds: with its own waiting row's surface still there, the
+  // bubble grows out of it. Otherwise the reply enters as it always did.
+  const pills = useContext(ReplyPillsContext);
+  const pillRef = useRef<ReplyPill | null | undefined>(undefined);
+  if (pillRef.current === undefined && rises)
+    pillRef.current =
+      tookOver.current && !reducedMotion && message.kind === "message"
+        ? replyPillFor(pills, message.speaker?.id)
+        : null;
+  const pill = pillRef.current ?? null;
   const bubble = message.kind === "message" && !outbox && !message.streaming && !waiting ? message : null;
   const selectable = Boolean(bubble?.body.trim()) && shared.canSelectText;
   const messageActions = useMessageActions(
@@ -901,6 +935,7 @@ const MessageRow = memo(function MessageRow({
           agent={message.author === "agent"}
           fill={plainBubbleFill}
           collapsed={waiting}
+          pill={key === undefined ? pill : null}
           flightId={key === undefined && !selecting ? flightId : undefined}
           className={
             message.author === "user"
@@ -929,6 +964,7 @@ const MessageRow = memo(function MessageRow({
     [
       message,
       waiting,
+      pill,
       shared.listWidth,
       userBubbleStyle,
       memberColor,
@@ -1158,7 +1194,7 @@ const MessageRow = memo(function MessageRow({
     );
   if (message.kind !== "message") return rendered;
   const shown = rises ? (
-    <ComposerEmerge rise bloom={tookOver.current} delay={entrance ? delay : 0}>
+    <ComposerEmerge rise bloom={tookOver.current} morph={pill !== null} delay={entrance ? delay : 0}>
       {rendered}
     </ComposerEmerge>
   ) : (
@@ -2539,6 +2575,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       return null;
     return {
       key: activity?.agentId ?? activityAgent?.id ?? target.id,
+      turnId: turnId ?? undefined,
       label: activityLabel,
       accessibilityLabel: `${activityAgent?.name ?? target.name}: ${activityLabel}`,
       agent: activityAgent,
@@ -2552,6 +2589,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     };
   };
   const openTaggedTab = useTaggedTabOpener(target.serverId);
+  const replyPills = useReplyPills(target.id);
   const activityRows = (activities?.length ? activities : [activity]).flatMap((entry) => activitySpec(entry) ?? []);
   // A new activity row waits for the push of a send to nearly settle, then joins with a push of
   // its own. Rows already shown stay.
@@ -2683,6 +2721,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     [onScrollEndDrag, motion.endMomentum],
   );
   const followArrival = motion.followArrival;
+  const guardReading = motion.guardReading;
   const firstRowId = useLatest(listRows[0]?.id);
   const keepPosition = useMemo(
     () => ({
@@ -2700,6 +2739,19 @@ export const ChatMessageList = memo(function ChatMessageList({
   useLayoutEffect(() => {
     const previousId = lastRowId.current;
     lastRowId.current = rows.at(-1)?.id ?? null;
+    const isReply = (row: VisibleMessage) => row.kind === "message" && row.author === "agent";
+    const lastUser = rows.findLastIndex((row) => row.kind === "message" && row.author === "user");
+    const runStart = rows.findIndex((row, index) => index > lastUser && isReply(row));
+    // A reply that grows in place adds no row, so the list is also told where this run of replies
+    // starts: it stops there once the run is taller than the room.
+    const guard: string[] = [];
+    if (watchesArrivals && !followsEnd) {
+      if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
+        guard.push(unreadLineRowId);
+      const run = runStart >= 0 ? rows[runStart] : undefined;
+      if (run && (PROTECT_SINGLE_LONG_REPLY || rows.slice(runStart + 1).some(isReply))) guard.push(run.id);
+    }
+    guardReading(guard);
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
     const previousIndex = rows.findLastIndex((row) => row.id === previousId);
     const firstNew = previousIndex >= 0 ? rows[previousIndex + 1] : undefined;
@@ -2709,14 +2761,11 @@ export const ChatMessageList = memo(function ChatMessageList({
       readFrom.push(unreadLineRowId);
     // Replies that keep coming one after another are read from the first of them: the first reply
     // since the user's last message, or the first of this batch when it brings several.
-    const isReply = (row: VisibleMessage) => row.kind === "message" && row.author === "agent";
     const arrived = rows.slice(previousIndex + 1).filter(isReply);
-    const lastUser = rows.findLastIndex((row) => row.kind === "message" && row.author === "user");
-    const runStart = rows.findIndex((row, index) => index > lastUser && isReply(row));
     const runStartId = runStart >= 0 && runStart <= previousIndex ? rows[runStart]?.id : undefined;
     if (arrived.length > 0 && runStartId) readFrom.push(runStartId);
-    const firstArrived = arrived.length > 1 ? arrived[0]?.id : undefined;
-    if (firstArrived) readFrom.push(firstArrived);
+    const firstArrived = arrived.length > (PROTECT_SINGLE_LONG_REPLY ? 0 : 1) ? arrived[0]?.id : undefined;
+    if (firstArrived && !readFrom.includes(firstArrived)) readFrom.push(firstArrived);
     diag("chat.arrivalBatch", {
       rows: rows.length - previousIndex - 1,
       replies: arrived.length,
@@ -2725,7 +2774,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       candidates: readFrom.length,
     });
     followArrival(firstNew.id, readFrom);
-  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, unreadLineRowId]);
+  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, guardReading, unreadLineRowId]);
   const list = useMemo(
     () => (
       <KeyboardAwareLegendList
@@ -2856,7 +2905,12 @@ export const ChatMessageList = memo(function ChatMessageList({
             leaving={spec.leaving}
             gone={spec.gone}
           >
-            <ChatActivityRow spec={spec} foreground={foreground ?? themeForeground} muted={muted ?? themeMuted} />
+            <ChatActivityRow
+              spec={spec}
+              foreground={foreground ?? themeForeground}
+              muted={muted ?? themeMuted}
+              fill={plainBubbleFill}
+            />
           </ComposerEmerge>
         ))}
       </Animated.View>
@@ -2924,7 +2978,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                                 <RoutineOpenContext value={openRoutine}>
                                   <ChatEventActionsContext value={eventActions}>
                                     <SendGhostContext value={sendGhost ?? null}>
-                                      <ComposerEdgeContext value={composerEdge ?? null}>{list}</ComposerEdgeContext>
+                                      <ComposerEdgeContext value={composerEdge ?? null}>
+                                        <ReplyPillsContext value={replyPills}>{list}</ReplyPillsContext>
+                                      </ComposerEdgeContext>
                                     </SendGhostContext>
                                   </ChatEventActionsContext>
                                 </RoutineOpenContext>

@@ -66,6 +66,10 @@ export const WAITING_OUT = FadeOut.duration(WAITING_OUT_MS).reduceMotion(ReduceM
 // is measured. The row is gone within WAITING_OUT_MS.
 export const WAITING_HANDOFF_MS = 1000 / 60;
 export const WAITING_FADE_MS = WAITING_OUT_MS - 2000 / 60;
+// The waiting row's status sits on a small surface, and its reply's bubble grows out of that surface
+// (ChatBubble). Off: the reply fills in where the row stood, as before.
+export const REPLY_SURFACE_MORPH = true;
+export const STATUS_PILL = { paddingX: 10, paddingY: 5, radius: 14 } as const;
 
 // Cards and panels that join the composer from above (queued messages, browser requests, notes,
 // mention suggestions) rise this far as they fade in, and fade out where they stand. The list makes

@@ -22,6 +22,7 @@ import { showConfirmSheet } from "@/shared/lib/state-feedback";
 import { type MobileText, useText } from "@/shared/lib/text";
 import { lineDirectionStyle, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
 import type { QueuedUpload } from "../context/queued-messages-context";
+import { COMPOSER_CARD_IN, COMPOSER_CARD_OUT } from "../model/chat-motion-tokens";
 import { queuedMessageLocks, queuedMessagePreview } from "../model/queued-message-view";
 import { ChatGlassButton } from "./chat-glass-icon-button";
 import type { ChatQueueController } from "./use-chat-queue";
@@ -78,7 +79,7 @@ export const ChatQueueButton = memo(function ChatQueueButton({
   if (!waiting) return null;
   const label = t("mobile.chat.queue.repliesTitle");
   return (
-    <View className="mb-2 items-center">
+    <Animated.View entering={COMPOSER_CARD_IN} exiting={COMPOSER_CARD_OUT} className="mb-2 items-center">
       <ChatGlassButton
         accessibilityLabel={label}
         className="h-11 flex-row items-center gap-2 px-4"
@@ -93,7 +94,7 @@ export const ChatQueueButton = memo(function ChatQueueButton({
         </Typography.Paragraph>
         <ChevronUp color={String(muted)} size={16} />
       </ChatGlassButton>
-    </View>
+    </Animated.View>
   );
 });
 
@@ -150,7 +151,12 @@ function ChatQueueCard({
     transitionTimingFunction: EASE_OUT,
   };
   return (
-    <View className="mb-2" style={{ paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}>
+    <Animated.View
+      entering={COMPOSER_CARD_IN}
+      exiting={COMPOSER_CARD_OUT}
+      className="mb-2"
+      style={{ paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}
+    >
       <Animated.View
         style={{
           borderCurve: "continuous",
@@ -276,7 +282,7 @@ function ChatQueueCard({
           </Pressable>
         </Animated.View>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }
 

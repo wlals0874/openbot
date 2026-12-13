@@ -1,4 +1,4 @@
-import { Easing, FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { Easing, FadeIn, FadeOut, Keyframe, ReduceMotion } from "react-native-reanimated";
 
 // One set of timings for everything that moves in a chat, so sends, replies, the latest button and
 // the composer share one rhythm. Curves decelerate without overshoot. The scroll view interpolates changes in content height on the UI thread.
@@ -66,6 +66,23 @@ export const WAITING_OUT = FadeOut.duration(WAITING_OUT_MS).reduceMotion(ReduceM
 // is measured. The row is gone within WAITING_OUT_MS.
 export const WAITING_HANDOFF_MS = 1000 / 60;
 export const WAITING_FADE_MS = WAITING_OUT_MS - 2000 / 60;
+
+// Cards and panels that join the composer from above (queued messages, browser requests, notes,
+// mention suggestions) rise this far as they fade in, and fade out where they stand. The list makes
+// room for them with the composer's own inset spring, so nothing else moves on their account.
+export const COMPOSER_CARD_RISE = 8;
+export const COMPOSER_CARD_IN = new Keyframe({
+  0: { opacity: 0, transform: [{ translateY: COMPOSER_CARD_RISE }] },
+  100: { opacity: 1, transform: [{ translateY: 0 }], easing: CHAT_EASE_OUT },
+})
+  .duration(CHAT_MOTION.latestIn)
+  .reduceMotion(ReduceMotion.System);
+export const COMPOSER_CARD_OUT = new Keyframe({
+  0: { opacity: 1 },
+  100: { opacity: 0, easing: CHAT_EASE_IN_OUT },
+})
+  .duration(CHAT_MOTION.latestOut)
+  .reduceMotion(ReduceMotion.System);
 
 export const CHAT_SCALE = {
   bubbleFrom: 0.97,

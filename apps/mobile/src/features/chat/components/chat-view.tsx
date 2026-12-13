@@ -12,7 +12,7 @@ import { type ReactNode, type SetStateAction, useCallback, useEffect, useMemo, u
 import { Keyboard, useColorScheme, View, type ViewInstance } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
-import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
+import Animated, { LayoutAnimationConfig, useAnimatedRef, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { MobileConversationAnalytics } from "@/features/analytics/conversation";
@@ -122,6 +122,7 @@ import type { OutboxRowStatus } from "./chat-outbox-status";
 import { ChatQueueButton } from "./chat-queue-button";
 import { ChatSelectionBar } from "./chat-selection-bar";
 import { localPreviewUri } from "./composer-attachment-tile";
+import { ComposerCardPresence } from "./composer-card-presence";
 import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
 import { SendGhostLayer, useSendGhost } from "./send-ghost";
@@ -1472,214 +1473,221 @@ export function ChatView({
                 pointerEvents="box-none"
                 onLayout={motion.onComposerLayout}
               >
-                {onPullPastEnd !== null ? (
-                  <ChatEndPullRing pull={endPull} target={target} leadAgentId={channelLeadAgentId} />
-                ) : null}
-                {!voiceOpen &&
-                (detached || (!motion.atBottom && motion.farFromLatest)) &&
-                motion.historyVisible &&
-                messages.length > 0 ? (
-                  <ChatLatestButton
-                    accessibilityLabel={
-                      unreadCount
-                        ? [t("mobile.chat.scrollToLatest"), t("mobile.chat.unread.lineLabel"), unreadCount].join(" ")
-                        : t("mobile.chat.scrollToLatest")
-                    }
-                    color={String(foreground)}
-                    fallbackBackground={fieldBackground}
-                    liquidGlassAvailable={liquidGlassAvailable}
-                    count={unreadCount}
-                    onPress={() => showLatest(true)}
-                  />
-                ) : null}
-                <View style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
-                  <ConnectionStatus
-                    server={server}
-                    note={
-                      !ready && !server?.initialConnectionPending && !serverOnline
-                        ? t("mobile.chat.history.waiting")
-                        : null
-                    }
-                  />
-                </View>
-                {showBrowserRequests
-                  ? chatBrowserRequests
-                      .filter((request) => !asksForSecret(request))
-                      .map((request) => (
-                        <BrowserTakeoverCard
-                          key={`${target.serverId}:${request.requestId}`}
-                          request={request}
-                          respondToTakeover={(decision) =>
-                            workspace().respondToBrowserTakeover(target.serverId, {
-                              requestId: request.requestId,
-                              decision,
-                            })
-                          }
-                          openBrowser={
-                            browserAllowed && browserViewAvailable
-                              ? () =>
-                                  router.push({
-                                    pathname: "/browser/[agentId]",
-                                    params: {
-                                      agentId: request.agentId,
-                                      serverId: target.serverId,
-                                      tabId: request.tabId,
-                                    },
-                                  })
-                              : undefined
-                          }
-                        />
+                <LayoutAnimationConfig skipEntering>
+                  {onPullPastEnd !== null ? (
+                    <ChatEndPullRing pull={endPull} target={target} leadAgentId={channelLeadAgentId} />
+                  ) : null}
+                  {!voiceOpen &&
+                  (detached || (!motion.atBottom && motion.farFromLatest)) &&
+                  motion.historyVisible &&
+                  messages.length > 0 ? (
+                    <ChatLatestButton
+                      accessibilityLabel={
+                        unreadCount
+                          ? [t("mobile.chat.scrollToLatest"), t("mobile.chat.unread.lineLabel"), unreadCount].join(" ")
+                          : t("mobile.chat.scrollToLatest")
+                      }
+                      color={String(foreground)}
+                      fallbackBackground={fieldBackground}
+                      liquidGlassAvailable={liquidGlassAvailable}
+                      count={unreadCount}
+                      onPress={() => showLatest(true)}
+                    />
+                  ) : null}
+                  <View style={{ paddingLeft: insets.left, paddingRight: insets.right }}>
+                    <ConnectionStatus
+                      server={server}
+                      note={
+                        !ready && !server?.initialConnectionPending && !serverOnline
+                          ? t("mobile.chat.history.waiting")
+                          : null
+                      }
+                    />
+                  </View>
+                  {showBrowserRequests
+                    ? chatBrowserRequests
+                        .filter((request) => !asksForSecret(request))
+                        .map((request) => (
+                          <ComposerCardPresence key={`${target.serverId}:${request.requestId}`}>
+                            <BrowserTakeoverCard
+                              request={request}
+                              respondToTakeover={(decision) =>
+                                workspace().respondToBrowserTakeover(target.serverId, {
+                                  requestId: request.requestId,
+                                  decision,
+                                })
+                              }
+                              openBrowser={
+                                browserAllowed && browserViewAvailable
+                                  ? () =>
+                                      router.push({
+                                        pathname: "/browser/[agentId]",
+                                        params: {
+                                          agentId: request.agentId,
+                                          serverId: target.serverId,
+                                          tabId: request.tabId,
+                                        },
+                                      })
+                                  : undefined
+                              }
+                            />
+                          </ComposerCardPresence>
+                        ))
+                    : null}
+                  {showBrowserRequests && browserAllowed
+                    ? locationRequests.map((request) => (
+                        <ComposerCardPresence key={`${target.serverId}:location:${request.id}`}>
+                          <BrowserLocationCard
+                            request={request}
+                            answer={(answer) => workspace().answerBrowserPermission(target.serverId, answer)}
+                          />
+                        </ComposerCardPresence>
                       ))
-                  : null}
-                {showBrowserRequests && browserAllowed
-                  ? locationRequests.map((request) => (
-                      <BrowserLocationCard
-                        key={`${target.serverId}:location:${request.id}`}
-                        request={request}
-                        answer={(answer) => workspace().answerBrowserPermission(target.serverId, answer)}
-                      />
-                    ))
-                  : null}
-                {outboxSnapshot.storageFailed && outboxMessages.length ? (
-                  <Typography.Paragraph
-                    accessibilityRole="alert"
-                    className="py-2 text-danger-text"
-                    style={{
-                      backgroundColor: chatBackground,
-                      paddingLeft: insets.left + 16,
-                      paddingRight: insets.right + 16,
-                    }}
-                  >
-                    {t("mobile.chat.outbox.saveFailed")}
-                  </Typography.Paragraph>
-                ) : null}
-                {notice
-                  ? null
-                  : statusNotes?.map((note) => (
+                    : null}
+                  {outboxSnapshot.storageFailed && outboxMessages.length ? (
+                    <ComposerCardPresence>
                       <Typography.Paragraph
-                        key={note}
-                        type="body-xs"
-                        numberOfLines={2}
-                        accessibilityLiveRegion="polite"
-                        className="py-1.5 text-text-secondary"
+                        accessibilityRole="alert"
+                        className="py-2 text-danger-text"
                         style={{
                           backgroundColor: chatBackground,
                           paddingLeft: insets.left + 16,
                           paddingRight: insets.right + 16,
                         }}
                       >
-                        {note}
+                        {t("mobile.chat.outbox.saveFailed")}
                       </Typography.Paragraph>
-                    ))}
-                {queue && !notice ? (
-                  <ChatQueueButton
-                    queue={queue}
-                    count={queueCount}
-                    rows={queueRows}
-                    pending={queuePending}
+                    </ComposerCardPresence>
+                  ) : null}
+                  {notice
+                    ? null
+                    : statusNotes?.map((note) => (
+                        <ComposerCardPresence key={note}>
+                          <Typography.Paragraph
+                            type="body-xs"
+                            numberOfLines={2}
+                            accessibilityLiveRegion="polite"
+                            className="py-1.5 text-text-secondary"
+                            style={{
+                              backgroundColor: chatBackground,
+                              paddingLeft: insets.left + 16,
+                              paddingRight: insets.right + 16,
+                            }}
+                          >
+                            {note}
+                          </Typography.Paragraph>
+                        </ComposerCardPresence>
+                      ))}
+                  {queue && !notice ? (
+                    <ChatQueueButton
+                      queue={queue}
+                      count={queueCount}
+                      rows={queueRows}
+                      pending={queuePending}
+                      liquidGlassAvailable={liquidGlassAvailable}
+                      fallbackBackground={fieldBackground}
+                    />
+                  ) : null}
+                  <ChatSelectionBar
+                    visible={Boolean(selection) && !voiceOpen}
+                    canSend={canSend}
                     liquidGlassAvailable={liquidGlassAvailable}
                     fallbackBackground={fieldBackground}
+                    onAction={sendSelectionAction}
                   />
-                ) : null}
-                <ChatSelectionBar
-                  visible={Boolean(selection) && !voiceOpen}
-                  canSend={canSend}
-                  liquidGlassAvailable={liquidGlassAvailable}
-                  fallbackBackground={fieldBackground}
-                  onAction={sendSelectionAction}
-                />
-                {notice ? (
-                  <Typography.Paragraph
-                    type="body-xs"
-                    align="center"
-                    className="pt-2 text-text-secondary"
-                    style={{
-                      paddingLeft: insets.left + 24,
-                      paddingRight: insets.right + 24,
-                      paddingBottom: Math.max(insets.bottom, 10) + 6,
-                    }}
-                  >
-                    {notice}
-                  </Typography.Paragraph>
-                ) : secretRequest ? (
-                  <BrowserSecretComposer
-                    key={`${target.serverId}:${secretRequest.requestId}`}
-                    request={secretRequest}
-                    respond={(input) => workspace().respondToBrowserSecret(target.serverId, input)}
-                    bottomInset={insets.bottom}
-                    liquidGlassAvailable={liquidGlassAvailable}
-                    fallbackBackground={fieldBackground}
-                    foreground={foreground}
-                    muted={muted}
-                    action={action}
-                    actionForeground={actionForeground}
-                  />
-                ) : secretQuestion ? (
-                  <QuestionSecretComposer
-                    key={`${target.serverId}:${secretQuestion.messageId}:${secretQuestion.question?.id}`}
-                    controller={secretQuestion}
-                    bottomInset={insets.bottom}
-                    liquidGlassAvailable={liquidGlassAvailable}
-                    fallbackBackground={fieldBackground}
-                    foreground={foreground}
-                    muted={muted}
-                    action={action}
-                    actionForeground={actionForeground}
-                  />
-                ) : (
-                  <DraftedChatComposer
-                    keepsKeyboardOnSend={!answersQuestion}
-                    draftChat={draftChat}
-                    editDraft={editDraft}
-                    sendRetryVersion={sendRetryVersion}
-                    replyTarget={replyTarget}
-                    replyFocusVersion={replyFocusVersion}
-                    focusVersion={answerFocusVersion}
-                    handoffFocusVersion={handoffFocusVersion}
-                    onCancelReply={cancelReply}
-                    mentionAgents={mentionAgents}
-                    mentionSkills={mentionSkills}
-                    mentionReferences={mentionReferences}
-                    skillPickerVersion={skillPickerVersion}
-                    onSuggestionsVisibleChange={setSuggestionsOpen}
-                    key={target.id}
-                    action={action}
-                    actionForeground={actionForeground}
-                    agentName={target.name}
-                    placeholder={
-                      answersQuestion
-                        ? t("mobile.chat.question.answerPlaceholder")
-                        : selection
-                          ? t("mobile.chat.selection.describe")
-                          : undefined
-                    }
-                    bottomInset={insets.bottom}
-                    disabled={!canSend}
-                    attachments={attachments}
-                    fallbackBackground={fieldBackground}
-                    foreground={foreground}
-                    liquidGlassAvailable={liquidGlassAvailable}
-                    muted={muted}
-                    raised={raised}
-                    onChangeDraft={setDraft}
-                    onSend={send}
-                    sendGhost={isIOS ? sendGhost : undefined}
-                    cardRef={composerCardRef}
-                    onStop={requestStop}
-                    keyboardProgress={motion.keyboardProgress}
-                    menuOpen={attachments.menuOpen}
-                    menuProgress={menuProgress}
-                    stopping={stopping}
-                    voice={composerVoice}
-                    dictation={composerDictation}
-                    voiceAccent={target.kind === "agent" ? accent : undefined}
-                    voicePalette={palette}
-                    voiceAvatar={voiceAvatar}
-                    contextMeter={contextMeter}
-                    promptSuggestion={answersQuestion || selection ? null : promptSuggestion}
-                    onPromptSuggestionUsed={onPromptSuggestionUsed}
-                  />
-                )}
+                  {notice ? (
+                    <Typography.Paragraph
+                      type="body-xs"
+                      align="center"
+                      className="pt-2 text-text-secondary"
+                      style={{
+                        paddingLeft: insets.left + 24,
+                        paddingRight: insets.right + 24,
+                        paddingBottom: Math.max(insets.bottom, 10) + 6,
+                      }}
+                    >
+                      {notice}
+                    </Typography.Paragraph>
+                  ) : secretRequest ? (
+                    <BrowserSecretComposer
+                      key={`${target.serverId}:${secretRequest.requestId}`}
+                      request={secretRequest}
+                      respond={(input) => workspace().respondToBrowserSecret(target.serverId, input)}
+                      bottomInset={insets.bottom}
+                      liquidGlassAvailable={liquidGlassAvailable}
+                      fallbackBackground={fieldBackground}
+                      foreground={foreground}
+                      muted={muted}
+                      action={action}
+                      actionForeground={actionForeground}
+                    />
+                  ) : secretQuestion ? (
+                    <QuestionSecretComposer
+                      key={`${target.serverId}:${secretQuestion.messageId}:${secretQuestion.question?.id}`}
+                      controller={secretQuestion}
+                      bottomInset={insets.bottom}
+                      liquidGlassAvailable={liquidGlassAvailable}
+                      fallbackBackground={fieldBackground}
+                      foreground={foreground}
+                      muted={muted}
+                      action={action}
+                      actionForeground={actionForeground}
+                    />
+                  ) : (
+                    <DraftedChatComposer
+                      keepsKeyboardOnSend={!answersQuestion}
+                      draftChat={draftChat}
+                      editDraft={editDraft}
+                      sendRetryVersion={sendRetryVersion}
+                      replyTarget={replyTarget}
+                      replyFocusVersion={replyFocusVersion}
+                      focusVersion={answerFocusVersion}
+                      handoffFocusVersion={handoffFocusVersion}
+                      onCancelReply={cancelReply}
+                      mentionAgents={mentionAgents}
+                      mentionSkills={mentionSkills}
+                      mentionReferences={mentionReferences}
+                      skillPickerVersion={skillPickerVersion}
+                      onSuggestionsVisibleChange={setSuggestionsOpen}
+                      key={target.id}
+                      action={action}
+                      actionForeground={actionForeground}
+                      agentName={target.name}
+                      placeholder={
+                        answersQuestion
+                          ? t("mobile.chat.question.answerPlaceholder")
+                          : selection
+                            ? t("mobile.chat.selection.describe")
+                            : undefined
+                      }
+                      bottomInset={insets.bottom}
+                      disabled={!canSend}
+                      attachments={attachments}
+                      fallbackBackground={fieldBackground}
+                      foreground={foreground}
+                      liquidGlassAvailable={liquidGlassAvailable}
+                      muted={muted}
+                      raised={raised}
+                      onChangeDraft={setDraft}
+                      onSend={send}
+                      sendGhost={isIOS ? sendGhost : undefined}
+                      cardRef={composerCardRef}
+                      onStop={requestStop}
+                      keyboardProgress={motion.keyboardProgress}
+                      menuOpen={attachments.menuOpen}
+                      menuProgress={menuProgress}
+                      stopping={stopping}
+                      voice={composerVoice}
+                      dictation={composerDictation}
+                      voiceAccent={target.kind === "agent" ? accent : undefined}
+                      voicePalette={palette}
+                      voiceAvatar={voiceAvatar}
+                      contextMeter={contextMeter}
+                      promptSuggestion={answersQuestion || selection ? null : promptSuggestion}
+                      onPromptSuggestionUsed={onPromptSuggestionUsed}
+                    />
+                  )}
+                </LayoutAnimationConfig>
               </Animated.View>
             </KeyboardGestureArea>
           </View>

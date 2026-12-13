@@ -54,13 +54,17 @@ const ARRIVAL_MEASURE_FRAMES = 30;
 // Content that grows this soon after a send, such as the thinking row joining, moves on the send
 // curve; later growth, such as a streaming reply, follows on the short one.
 const SEND_GROWTH_MS = 700;
+// The thinking row joins after a send once the push has covered about 95% of its way, and well
+// inside SEND_GROWTH_MS, so its own push runs on the same curve.
+const THINKING_JOIN_MS = 300;
 // How long the growth of a reply that replaces the thinking row stays on the push curve.
 const REPLY_UNFOLD_MS = 450;
 // After a send, the keyboard swaps its suggestion bar for the empty field's one. For this long the
 // list's own keyboard and composer corrections stay off, and the push owns the offset.
 const SEND_LIFT_HOLD_MS = 1200;
 // A composer that changes height by more than this in one layout, such as a card above it coming or
-// going, moves the list's end on the push curve. Smaller steps, such as a line of typing, follow at once.
+// going, moves the list's end on the push curve. Smaller steps, such as the frames of the composer's own
+// resize, follow on the short curve.
 const COMPOSER_STEP = 12;
 // The composer counts as resizing until it has kept its height this long.
 const COMPOSER_SETTLE_MS = 300;
@@ -145,9 +149,11 @@ export function useChatMotion(
   }));
   const composerHeight = useSharedValue(0);
   // The room the list keeps under its end for the composer. A step in the composer's height reaches
-  // it on the push curve, so the list moves with it instead of jumping by the step.
+  // it on the push curve, and the composer's own resize on the short one, so the list moves with it
+  // instead of jumping by the step.
   const insetHeight = useSharedValue(0);
   const insetMoving = useSharedValue(false);
+  const insetPushing = useSharedValue(false);
   const composerResizing = useSharedValue(false);
   const viewport = useSharedValue(0);
   const content = useSharedValue(0);
@@ -378,6 +384,7 @@ export function useChatMotion(
     [viewport],
   );
   const releaseThinking = useCallback(() => setThinkingHeld(false), []);
+  const thinkingJoin = useRef<ReturnType<typeof setTimeout> | null>(null);
   // A single spring owns the offset while content grows. A retarget keeps its position and
   // velocity, so a second send continues the running push instead of starting a new curve.
   const scrollViewRef = useAnimatedRef<ScrollView>();
@@ -396,7 +403,7 @@ export function useChatMotion(
   const sendHold = useSharedValue(false);
   const keyboardRide = useSharedValue(false);
   const liftFrozen = useSharedValue(false);
-  const rideFrom = useSharedValue({ offset: 0, obstruction: 0 });
+  const rideFrom = useSharedValue({ offset: 0, obstruction: 0, target: 0 });
   useAnimatedReaction(
     () => (moving.get() && pushing.get()) || sendHold.get() || keyboardRide.get(),
     (frozen) => liftFrozen.set(frozen),
@@ -480,6 +487,11 @@ export function useChatMotion(
       onStart: (event) => {
         "worklet";
         if (event.duration <= 0) return;
+        const obstruction = keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
+        const target = Math.max(0, event.height - keyboardOffset);
+        // Moving focus to keep the keyboard up across a send reports a keyboard change that keeps its
+        // height. Nothing lifts the list then, so a running push carries on instead of waiting it out.
+        if (Math.abs(target - obstruction) < 1) return;
         keyboardMoving.set(true);
         // The scroll view skips a keyboard change that starts while it is frozen. The list then rides
         // the keyboard from here: to the end while it follows, or by the keyboard's change otherwise.
@@ -488,10 +500,7 @@ export function useChatMotion(
           // as the keyboard rests, before the list settles at the end.
           sendHold.set(false);
           keyboardRide.set(true);
-          rideFrom.set({
-            offset: scrollOffset.get(),
-            obstruction: keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
-          });
+          rideFrom.set({ offset: scrollOffset.get(), obstruction, target });
         }
         if (!moving.get()) return;
         cancelAnimation(position);
@@ -504,7 +513,13 @@ export function useChatMotion(
         const obstruction = Math.max(0, event.height - keyboardOffset);
         const end = Math.max(0, content.get() - viewport.get() + composerHeight.get() + obstruction);
         const from = rideFrom.get();
-        const y = following.get() ? end : Math.min(end, Math.max(0, from.offset + obstruction - from.obstruction));
+        // Following, the list reaches the end on the keyboard's own curve, from where it was when the
+        // keyboard started, rather than jumping to it on the first frame: a push the keyboard cut
+        // short, such as a long message's, would otherwise cover hundreds of points in one frame.
+        const share = Math.min(1, Math.max(0, (obstruction - from.obstruction) / (from.target - from.obstruction)));
+        const y = following.get()
+          ? from.offset + (end - from.offset) * share
+          : Math.min(end, Math.max(0, from.offset + obstruction - from.obstruction));
         scrollTo(scrollViewRef, 0, y, false);
       },
       onEnd: () => {
@@ -577,17 +592,28 @@ export function useChatMotion(
       measurements.current.composer = height;
       composerHeight.set(height);
       if (previous === height) return;
-      const step = previous > 0 && shown.current && !reducedMotion && Math.abs(height - previous) > COMPOSER_STEP;
+      const animates = previous > 0 && shown.current && !reducedMotion;
+      const step = animates && Math.abs(height - previous) > COMPOSER_STEP;
       scheduleOnUI(() => {
         "worklet";
-        if (!step && !insetMoving.get()) {
+        if (!animates) {
+          cancelAnimation(insetHeight);
+          insetMoving.set(false);
+          insetPushing.set(false);
           insetHeight.set(height);
           return;
         }
+        // The composer's own resize reaches here as a layout every few frames, a few points at a time.
+        // Those small steps glide on the short curve, so the list's end moves with the composer's
+        // edge instead of in steps. A running push keeps its curve and only takes the new target.
+        const spring = step || insetPushing.get() ? CHAT_SPRING.push : CHAT_SPRING.follow;
+        insetPushing.set(spring === CHAT_SPRING.push);
         insetMoving.set(true);
         insetHeight.set(
-          withChatSpring(height, CHAT_SPRING.push, reducedMotion, (finished) => {
-            if (finished) insetMoving.set(false);
+          withChatSpring(height, spring, reducedMotion, (finished) => {
+            if (!finished) return;
+            insetMoving.set(false);
+            insetPushing.set(false);
           }),
         );
       });
@@ -604,7 +630,18 @@ export function useChatMotion(
       if (shown.current && followLatest.current && !pending.current && (moving.get() || liftFrozen.get()))
         moveTo(endOffset(), CHAT_SPRING.push);
     },
-    [composerHeight, insetHeight, insetMoving, composerResizing, reducedMotion, moving, liftFrozen, moveTo, endOffset],
+    [
+      composerHeight,
+      insetHeight,
+      insetMoving,
+      insetPushing,
+      composerResizing,
+      reducedMotion,
+      moving,
+      liftFrozen,
+      moveTo,
+      endOffset,
+    ],
   );
   useLayoutEffect(() => {
     if (!pending.current || !lastUserId || lastUserId === pending.current.baseline) return;
@@ -614,9 +651,13 @@ export function useChatMotion(
     setSendSettling(false);
     reveal();
     landedSend.current = landingSend.current;
-    // The thinking row joins with the sent message, so one push carries both to the end. One that
-    // comes later in the push retargets it and keeps its speed: the list still makes one move.
-    releaseThinking();
+    // The sent message lands first. The thinking row waits until that push is nearly done, then joins
+    // with a second push on the same curve, so the two never squeeze past the composer together.
+    if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
+    thinkingJoin.current = setTimeout(() => {
+      thinkingJoin.current = null;
+      releaseThinking();
+    }, THINKING_JOIN_MS);
     if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
     arrivalFrame.current = requestAnimationFrame(() => {
       arrivalFrame.current = null;
@@ -625,6 +666,12 @@ export function useChatMotion(
       setSendLanding(false);
     });
   }, [lastUserId, moveTo, endOffset, reveal, releaseThinking]);
+  useEffect(
+    () => () => {
+      if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
+    },
+    [],
+  );
 
   useAnimatedReaction(
     () =>
@@ -809,6 +856,8 @@ export function useChatMotion(
     growth.current = false;
     setSendSettling(false);
     setSendLanding(false);
+    if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
+    thinkingJoin.current = null;
     releaseThinking();
   }, [releaseThinking, sendHold]);
   const leaveLatest = useCallback(() => {

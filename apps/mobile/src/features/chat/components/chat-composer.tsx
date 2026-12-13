@@ -71,7 +71,7 @@ import { selectionColorProps } from "@/shared/lib/selection-color";
 import { useText } from "@/shared/lib/text";
 import { END_X, fieldDirectionStyle, layoutDirection, MIRROR_IN_RTL, textDirection } from "@/shared/lib/text-direction";
 import { editMentionDraft, insertMention, mentionDraft, mentionQuery } from "../model/chat-mentions";
-import { CHAT_SPRING, REDUCED_FADE_MS } from "../model/chat-motion-tokens";
+import { CHAT_SPRING, COMPOSER_CARD_IN, COMPOSER_CARD_OUT, REDUCED_FADE_MS } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
 import {
   composerField,
@@ -99,6 +99,7 @@ import type { ComposerDictation } from "./use-composer-dictation";
 import { VoiceCallBar } from "./voice-call-bar";
 
 const MAX_INPUT_LINES = 5;
+const ONE_LINE_WRAP: { readonly lines: number; readonly width: number } = { lines: 1, width: 0 };
 const COMPOSER_PULL_OFFSET = 16;
 const ROW_CONTROL_INSET = 48;
 const FIELD_INSET = 16;
@@ -411,7 +412,10 @@ export const ChatComposer = memo(function ChatComposer({
   const leadingInset = attachments ? ROW_CONTROL_INSET : FIELD_INSET;
   const trailingInset = ROW_CONTROL_INSET + (dictationMic ? CONTROL_SIZE + CONTROL_GAP : 0);
   const rowTextWidth = barWidth - BAR_INSET * 2 - trailingInset - leadingInset;
-  const [wrap, setWrap] = useState({ lines: 1, width: 0 });
+  const [measuredWrap, setWrap] = useState(ONE_LINE_WRAP);
+  // The hidden copy measures the text a layout late. An empty field is one line, so after a send the
+  // composer starts shrinking in the same commit that clears it instead of frames later.
+  const wrap = displayText ? measuredWrap : ONE_LINE_WRAP;
   const stacked = dictating || wrap.lines > 1 || wrap.width > rowTextWidth;
   const fieldHeight = Math.max(
     TOOLBAR_HEIGHT,
@@ -899,99 +903,102 @@ export const ChatComposer = memo(function ChatComposer({
   return (
     <View>
       {suggestionsVisible && query ? (
-        <GlassView
-          glassEffectStyle={liquidGlassAvailable ? "regular" : "none"}
-          style={{
-            marginLeft: insets.left + 16,
-            marginRight: insets.right + 16,
-            flexGrow: 0,
-            maxHeight: 240,
-            borderRadius: 24,
-            borderCurve: "continuous",
-            overflow: "hidden",
-            backgroundColor: liquidGlassAvailable ? "transparent" : fallbackBackground,
-          }}
-        >
-          <ScrollView keyboardShouldPersistTaps="always" style={{ flexGrow: 0 }}>
-            {suggestions.map((agent) => (
-              <Button
-                key={agent.id}
-                variant="ghost"
-                className="min-h-12 flex-row justify-start gap-3 rounded-none px-4"
-                accessibilityLabel={t("mobile.chat.composer.mention", { name: agent.name })}
-                onPress={() => {
-                  void haptics.selection();
-                  const next = insertMention(latestTextRef.current, query, agent);
-                  latestTextRef.current = next;
-                  onChangeDraft(next);
-                  const position = query.start + agent.name.length + 2;
-                  setCursor(position);
-                  pendingCursor.current = position;
-                  inputRef.current?.focus();
-                }}
-              >
-                <BloubAvatar
-                  agentId={agent.id}
-                  serverId={agent.serverId}
-                  hue={agent.avatarHue}
-                  color={agent.avatarColor}
-                  seed={agent.avatarSeed}
-                  size={28}
-                />
-                <Typography.Paragraph numberOfLines={1} className="flex-1">
-                  {agent.name}
-                </Typography.Paragraph>
-              </Button>
-            ))}
-            {TAG_GROUPS.map(({ kind, title, label, Icon }, groupIndex) => {
-              const group = tagSuggestions.filter((tag) => tag.kind === kind);
-              if (group.length === 0) return null;
-              const titled =
-                suggestions.length > 0 ||
-                tagSuggestions.some((tag) => TAG_GROUPS.findIndex((other) => other.kind === tag.kind) < groupIndex);
-              return (
-                <View key={kind}>
-                  {titled ? (
-                    <Typography type="body-xs" className="px-4 pt-2 pb-1 text-muted">
-                      {t(title)}
-                    </Typography>
-                  ) : null}
-                  {group.map((tag) => (
-                    <Button
-                      key={tag.id}
-                      variant="ghost"
-                      className="min-h-12 flex-row justify-start gap-3 rounded-none px-4"
-                      accessibilityLabel={t(label, { name: tag.name })}
-                      onPress={() => {
-                        void haptics.selection();
-                        const next = insertMention(latestTextRef.current, query, tag, kind);
-                        latestTextRef.current = next;
-                        onChangeDraft(next);
-                        const position = query.start + tag.name.length + (kind === "tab" || kind === "thread" ? 1 : 2);
-                        setCursor(position);
-                        pendingCursor.current = position;
-                        setSkillPickerOpened(false);
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      <View className="size-7 items-center justify-center rounded-lg bg-control">
-                        <Icon color={String(foreground)} size={16} />
-                      </View>
-                      <Typography.Paragraph numberOfLines={1} className="flex-1">
-                        {tag.name}
-                      </Typography.Paragraph>
-                      {"detail" in tag && tag.detail ? (
-                        <Typography type="body-xs" numberOfLines={1} className="max-w-[40%] text-muted">
-                          {tag.detail}
-                        </Typography>
-                      ) : null}
-                    </Button>
-                  ))}
-                </View>
-              );
-            })}
-          </ScrollView>
-        </GlassView>
+        <Animated.View entering={COMPOSER_CARD_IN} exiting={COMPOSER_CARD_OUT}>
+          <GlassView
+            glassEffectStyle={liquidGlassAvailable ? "regular" : "none"}
+            style={{
+              marginLeft: insets.left + 16,
+              marginRight: insets.right + 16,
+              flexGrow: 0,
+              maxHeight: 240,
+              borderRadius: 24,
+              borderCurve: "continuous",
+              overflow: "hidden",
+              backgroundColor: liquidGlassAvailable ? "transparent" : fallbackBackground,
+            }}
+          >
+            <ScrollView keyboardShouldPersistTaps="always" style={{ flexGrow: 0 }}>
+              {suggestions.map((agent) => (
+                <Button
+                  key={agent.id}
+                  variant="ghost"
+                  className="min-h-12 flex-row justify-start gap-3 rounded-none px-4"
+                  accessibilityLabel={t("mobile.chat.composer.mention", { name: agent.name })}
+                  onPress={() => {
+                    void haptics.selection();
+                    const next = insertMention(latestTextRef.current, query, agent);
+                    latestTextRef.current = next;
+                    onChangeDraft(next);
+                    const position = query.start + agent.name.length + 2;
+                    setCursor(position);
+                    pendingCursor.current = position;
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <BloubAvatar
+                    agentId={agent.id}
+                    serverId={agent.serverId}
+                    hue={agent.avatarHue}
+                    color={agent.avatarColor}
+                    seed={agent.avatarSeed}
+                    size={28}
+                  />
+                  <Typography.Paragraph numberOfLines={1} className="flex-1">
+                    {agent.name}
+                  </Typography.Paragraph>
+                </Button>
+              ))}
+              {TAG_GROUPS.map(({ kind, title, label, Icon }, groupIndex) => {
+                const group = tagSuggestions.filter((tag) => tag.kind === kind);
+                if (group.length === 0) return null;
+                const titled =
+                  suggestions.length > 0 ||
+                  tagSuggestions.some((tag) => TAG_GROUPS.findIndex((other) => other.kind === tag.kind) < groupIndex);
+                return (
+                  <View key={kind}>
+                    {titled ? (
+                      <Typography type="body-xs" className="px-4 pt-2 pb-1 text-muted">
+                        {t(title)}
+                      </Typography>
+                    ) : null}
+                    {group.map((tag) => (
+                      <Button
+                        key={tag.id}
+                        variant="ghost"
+                        className="min-h-12 flex-row justify-start gap-3 rounded-none px-4"
+                        accessibilityLabel={t(label, { name: tag.name })}
+                        onPress={() => {
+                          void haptics.selection();
+                          const next = insertMention(latestTextRef.current, query, tag, kind);
+                          latestTextRef.current = next;
+                          onChangeDraft(next);
+                          const position =
+                            query.start + tag.name.length + (kind === "tab" || kind === "thread" ? 1 : 2);
+                          setCursor(position);
+                          pendingCursor.current = position;
+                          setSkillPickerOpened(false);
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        <View className="size-7 items-center justify-center rounded-lg bg-control">
+                          <Icon color={String(foreground)} size={16} />
+                        </View>
+                        <Typography.Paragraph numberOfLines={1} className="flex-1">
+                          {tag.name}
+                        </Typography.Paragraph>
+                        {"detail" in tag && tag.detail ? (
+                          <Typography type="body-xs" numberOfLines={1} className="max-w-[40%] text-muted">
+                            {tag.detail}
+                          </Typography>
+                        ) : null}
+                      </Button>
+                    ))}
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </GlassView>
+        </Animated.View>
       ) : null}
       <View
         pointerEvents="box-none"

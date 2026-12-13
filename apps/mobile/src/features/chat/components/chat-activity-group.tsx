@@ -53,6 +53,9 @@ export function ChatActivityGroup({
   // Items that join the group after it first showed fade in; the ones it opened with, or that came
   // while it was folded, show as they are.
   const known = useRef<ReadonlySet<string>>(new Set(group.items.map((item) => item.id)));
+  // Opening the group with a tap fades its items in under the turning chevron, rather than cutting
+  // them in. The rows below make room at once: the list doesn't animate a row's height.
+  const tapped = useRef(false);
   useEffect(() => {
     known.current = new Set(group.items.map((item) => item.id));
   }, [group.items]);
@@ -80,14 +83,17 @@ export function ChatActivityGroup({
             .filter(Boolean)
             .join(", ")}
           accessibilityState={{ expanded: open }}
-          onPress={() => setOpen((value) => !value)}
+          onPress={() => {
+            tapped.current = true;
+            setOpen((value) => !value);
+          }}
           trailing={<ExpandChevron open={open} />}
         />
       </ActivityLineIn>
       {open ? (
         <View className="ps-5">
           {group.items.map((item) => (
-            <ActivityLineIn key={item.id} fade={!known.current.has(item.id)}>
+            <ActivityLineIn key={item.id} fade={tapped.current || !known.current.has(item.id)}>
               <ActivityItemRow item={item} agents={agents} agentsById={agentsById} />
             </ActivityLineIn>
           ))}

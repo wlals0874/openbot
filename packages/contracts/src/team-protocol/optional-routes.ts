@@ -109,6 +109,7 @@ import { HOST_VOICE_MODEL_CODECS } from "./host-voice-model-v1";
 import { HOSTED_SITES_CODECS } from "./hosted-sites-v1";
 import { INSTANCE_TRANSFER_CHUNKS_CODECS } from "./instance-transfer-chunks-v1";
 import { INSTANCE_TRANSFER_FULL_COPY_CODECS } from "./instance-transfer-full-copy-v1";
+import { INSTANCE_TRANSFER_LARGE_CODECS } from "./instance-transfer-large-v1";
 import { INSTANCE_TRANSFER_CODECS } from "./instance-transfer-v1";
 import { LIBRARY_FOLDERS_CODECS } from "./library-folders-v1";
 import { ANDROID_LIVE_ACTIVITY_PUSH_CODECS } from "./live-activity-push-android-v1";
@@ -197,6 +198,7 @@ import { VAULT_CODECS } from "./vault-v1";
 import { VAULT_V2_CODECS } from "./vault-v2";
 import { VAULT_V3_CODECS } from "./vault-v3";
 import { VAULT_V4_CODECS } from "./vault-v4";
+import { VOICE_AGENT_PREPARE_CODEC, VOICE_AGENT_PREPARE_ROUTE } from "./voice-agent-prepare-v1";
 import { VOICE_TRANSCRIPTION_CODECS } from "./voice-transcription-v1";
 import { WATCH_RELAY_CODECS } from "./watch-relay-v1";
 import { WEBHOOK_AGENT_SECRET_CODECS } from "./webhook-agent-secret-v1";
@@ -416,6 +418,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...AGENT_THREAD_PAGES_CODECS,
   ...SIDE_QUESTION_CODECS,
   ...LIVE_VOICE_CODECS,
+  [VOICE_AGENT_PREPARE_ROUTE, VOICE_AGENT_PREPARE_CODEC],
   ...LIVE_VOICE_ACCOUNT_CODECS,
   ...GEMINI_LIVE_VOICE_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,
@@ -452,6 +455,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...NEAR_WALLET_CODECS,
   ...INSTANCE_TRANSFER_CHUNKS_CODECS,
   ...INSTANCE_TRANSFER_FULL_COPY_CODECS,
+  ...INSTANCE_TRANSFER_LARGE_CODECS,
   ...SERVER_RECAP_CODECS,
   ...AGENT_THREAD_UNREAD_CODECS,
 ]);

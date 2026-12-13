@@ -243,6 +243,7 @@ import {
   AGENT_WAITS_REQUEST_TEXT_LIMIT,
   AGENT_WAITS_ROUTES,
 } from "@openbot/contracts/team-protocol/agent-waits-v1";
+import { ANTIGRAVITY_ACCOUNT_CODE_SIGN_IN_CAPABILITY } from "@openbot/contracts/team-protocol/antigravity-account-code-sign-in-v1";
 import { ANTIGRAVITY_CODE_SIGN_IN_CAPABILITY } from "@openbot/contracts/team-protocol/antigravity-code-sign-in-v1";
 import { ATTACHMENT_PREVIEW_CAPABILITY } from "@openbot/contracts/team-protocol/attachment-preview-v1";
 import {
@@ -471,11 +472,16 @@ import {
   INSTANCE_TRANSFER_CHUNK_BYTES,
   INSTANCE_TRANSFER_CHUNKS_CAPABILITY,
   INSTANCE_TRANSFER_CHUNKS_ROUTES,
+  INSTANCE_TRANSFER_CHUNKS_V1_LIMITS,
 } from "@openbot/contracts/team-protocol/instance-transfer-chunks-v1";
 import {
   INSTANCE_TRANSFER_FULL_COPY_CAPABILITY,
   INSTANCE_TRANSFER_FULL_COPY_ROUTES,
 } from "@openbot/contracts/team-protocol/instance-transfer-full-copy-v1";
+import {
+  INSTANCE_TRANSFER_LARGE_CAPABILITY,
+  INSTANCE_TRANSFER_LARGE_ROUTES,
+} from "@openbot/contracts/team-protocol/instance-transfer-large-v1";
 import {
   INSTANCE_TRANSFER_CAPABILITY,
   INSTANCE_TRANSFER_ROUTES,
@@ -709,6 +715,10 @@ import { VAULT_CAPABILITY, VAULT_ROUTES } from "@openbot/contracts/team-protocol
 import { VAULT_V2_CAPABILITY, VAULT_V2_ROUTES } from "@openbot/contracts/team-protocol/vault-v2";
 import { VAULT_V3_CAPABILITY, VAULT_V3_ROUTES } from "@openbot/contracts/team-protocol/vault-v3";
 import { VAULT_V4_CAPABILITY, VAULT_V4_ROUTES } from "@openbot/contracts/team-protocol/vault-v4";
+import {
+  VOICE_AGENT_PREPARE_CAPABILITY,
+  VOICE_AGENT_PREPARE_ROUTE,
+} from "@openbot/contracts/team-protocol/voice-agent-prepare-v1";
 import {
   VOICE_TRANSCRIPTION_CAPABILITY,
   VOICE_TRANSCRIPTION_ROUTES,
@@ -3284,6 +3294,7 @@ const liveVoiceListeners = new Set<(event: VoiceLiveEvent, memberId: string | nu
 let liveVoiceStarts = 0;
 let liveVoiceStopped: (() => void) | null = null;
 const liveVoice: TeamApiLiveVoice = {
+  prepareVoiceAgent: (agentId) => Effect.sync(() => record("prepareVoiceAgent", agentId)),
   startLiveVoice: (input, voice, owner) => {
     record("startLiveVoice", input, voice, owner?.memberId ?? null, owner?.sender?.id ?? null);
     if (input.sdp === "offer-without-sign-in")
@@ -4339,13 +4350,13 @@ try {
         },
         startProviderAccountCodeLogin: (provider, accountId) => {
           record("startProviderAccountCodeLogin", { provider, accountId });
-          if (provider === "claude") {
+          if (provider === "claude" || provider === "antigravity") {
             codeSignInAccount = accountId ?? CODE_ACCOUNT;
             return Effect.succeed({
               accountId: codeSignInAccount,
               start: {
                 kind: "paste" as const,
-                verificationUrl: "https://claude.ai/oauth/authorize",
+                verificationUrl: provider === "claude" ? "https://claude.ai/oauth/authorize" : GOOGLE_SIGN_IN_PAGE,
                 expiresAt: clock + 900_000,
               },
             });
@@ -7797,6 +7808,37 @@ try {
         isDeepStrictEqual(submitted.body, {}) &&
         isDeepStrictEqual(callsOf("submitProviderAccountCodeLogin").at(-1), [{ ...claude, code: pasteCode }]),
       [summary(pasteStarted), summary(submitted)],
+    );
+    const gemini = { provider: "antigravity", accountId: CODE_ACCOUNT };
+    const geminiPeer = {
+      capabilities: [PROVIDER_ACCOUNT_CODE_CAPABILITY, ANTIGRAVITY_ACCOUNT_CODE_SIGN_IN_CAPABILITY],
+      protocol: TEAM_PROTOCOL_V10,
+    };
+    const geminiStarted = await call("POST", start, {
+      token: adaToken,
+      json: { provider: "antigravity", accountId: null },
+      ...geminiPeer,
+    });
+    const geminiSubmitted = await call("POST", submit, {
+      token: adaToken,
+      json: { ...gemini, code: pasteCode },
+      ...geminiPeer,
+    });
+    const geminiCancelled = await call("POST", cancel, { token: adaToken, json: gemini, ...geminiPeer });
+    check(
+      "an admin adds a Gemini account with a code: the host gets the Google link, the code and the cancel",
+      isDeepStrictEqual(geminiStarted.body, {
+        accountId: CODE_ACCOUNT,
+        start: { kind: "paste", verificationUrl: GOOGLE_SIGN_IN_PAGE, expiresAt: clock + 900_000 },
+      }) &&
+        isDeepStrictEqual(callsOf("startProviderAccountCodeLogin").at(-1), [
+          { provider: "antigravity", accountId: null },
+        ]) &&
+        geminiSubmitted.status === 200 &&
+        isDeepStrictEqual(callsOf("submitProviderAccountCodeLogin").at(-1), [{ ...gemini, code: pasteCode }]) &&
+        geminiCancelled.status === 200 &&
+        isDeepStrictEqual(callsOf("cancelProviderAccountSignIn").at(-1), [gemini]),
+      [summary(geminiStarted), summary(geminiSubmitted), summary(geminiCancelled)],
     );
   }
 
@@ -13515,6 +13557,12 @@ try {
         !list(field(older.body, "capabilities")).includes(ANTIGRAVITY_CODE_SIGN_IN_CAPABILITY),
       [summary(newest), summary(older)],
     );
+    check(
+      "the host advertises antigravity-account-code-sign-in-v1 to a protocol 10 peer only",
+      list(field(newest.body, "capabilities")).includes(ANTIGRAVITY_ACCOUNT_CODE_SIGN_IN_CAPABILITY) &&
+        !list(field(older.body, "capabilities")).includes(ANTIGRAVITY_ACCOUNT_CODE_SIGN_IN_CAPABILITY),
+      [summary(newest), summary(older)],
+    );
     const v10 = {
       token: adaToken,
       protocol: TEAM_PROTOCOL_V10,
@@ -17298,7 +17346,7 @@ try {
     });
     const member = await partsCall(bobToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.uploadBegin, begin);
     const tooLarge = await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.uploadBegin, {
-      size: INSTANCE_TRANSFER_LIMITS.archiveBytes + 1,
+      size: INSTANCE_TRANSFER_CHUNKS_V1_LIMITS.archiveBytes + 1,
       sha256: begin.sha256,
     });
     check(
@@ -17308,6 +17356,41 @@ try {
         errorIs(tooLarge, 400, sourceText("error.import.transferTooLarge")) &&
         uploads().length === 0,
       [summary(unsupported), summary(member), summary(tooLarge)],
+    );
+
+    const largeCapabilities = [...capabilities, INSTANCE_TRANSFER_LARGE_CAPABILITY];
+    const largeCall = (token: string, path: string, json: unknown) =>
+      call("POST", path, { token, json, capabilities: largeCapabilities });
+    const overTwoGiB = { size: INSTANCE_TRANSFER_CHUNKS_V1_LIMITS.archiveBytes + 1, sha256: begin.sha256 };
+    const largeUnsupported = await partsCall(adaToken, INSTANCE_TRANSFER_LARGE_ROUTES.uploadBegin, overTwoGiB);
+    const largeMember = await largeCall(bobToken, INSTANCE_TRANSFER_LARGE_ROUTES.uploadBegin, overTwoGiB);
+    const largeOverLimit = await largeCall(adaToken, INSTANCE_TRANSFER_LARGE_ROUTES.uploadBegin, {
+      size: INSTANCE_TRANSFER_LIMITS.archiveBytes + 1,
+      sha256: begin.sha256,
+    });
+    const largeStarted = await largeCall(adaToken, INSTANCE_TRANSFER_LARGE_ROUTES.uploadBegin, overTwoGiB);
+    const largeUploadId = field(largeStarted.body, "uploadId");
+    const largeAborted =
+      typeof largeUploadId === "string"
+        ? await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.uploadAbort, { uploadId: largeUploadId })
+        : null;
+    check(
+      "large transfers: the upload start needs instance-transfer-large-v1 and an owner or admin, takes a file over 2 GiB and refuses a file over 64 GiB",
+      errorIs(largeUnsupported, 400, sourceText("error.team.instanceTransferUnsupported")) &&
+        errorIs(largeMember, 403, sourceText("error.team.adminRequired")) &&
+        errorIs(largeOverLimit, 400, sourceText("error.import.transferOverLimit")) &&
+        ((largeStarted.status === 200 &&
+          field(largeStarted.body, "chunkBytes") === INSTANCE_TRANSFER_CHUNK_BYTES &&
+          largeAborted?.status === 200) ||
+          errorIs(largeStarted, 400, sourceText("error.import.transferNoSpace"))) &&
+        uploads().length === 0,
+      [
+        summary(largeUnsupported),
+        summary(largeMember),
+        summary(largeOverLimit),
+        summary(largeStarted),
+        largeAborted && summary(largeAborted),
+      ],
     );
 
     const started = await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.uploadBegin, begin);
@@ -17492,6 +17575,87 @@ try {
     const fullCopyPreferences = field(fullCopyManifest, "serverPreferences");
     const chunksExport = await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.exportBegin, fullCopyInput);
     const chunksManifest = chunksExport.status === 200 ? await exportedManifest(chunksExport) : null;
+    const largeExportUnsupported = await call("POST", INSTANCE_TRANSFER_LARGE_ROUTES.exportBegin, {
+      token: adaToken,
+      json: fullCopyInput,
+      capabilities: fullCopyCapabilities,
+    });
+    const largeExportMember = await call("POST", INSTANCE_TRANSFER_LARGE_ROUTES.exportBegin, {
+      token: bobToken,
+      json: fullCopyInput,
+      capabilities: [...fullCopyCapabilities, INSTANCE_TRANSFER_LARGE_CAPABILITY],
+    });
+    const largeExport = await call("POST", INSTANCE_TRANSFER_LARGE_ROUTES.exportBegin, {
+      token: adaToken,
+      json: fullCopyInput,
+      capabilities: [...fullCopyCapabilities, INSTANCE_TRANSFER_LARGE_CAPABILITY],
+    });
+    const largeManifest = largeExport.status === 200 ? await exportedManifest(largeExport) : null;
+    check(
+      "large transfers: the export start needs instance-transfer-large-v1 and an owner or admin, and gives the same file as the full copy route",
+      errorIs(largeExportUnsupported, 400, sourceText("error.team.instanceTransferUnsupported")) &&
+        errorIs(largeExportMember, 403, sourceText("error.team.adminRequired")) &&
+        largeExport.status === 200 &&
+        field(field(largeManifest, "serverPreferences"), "timezone") === "Europe/Warsaw" &&
+        uploads().length === 0,
+      [summary(largeExportUnsupported), summary(largeExportMember), summary(largeExport)],
+    );
+    const largeBegin = (json: typeof fullCopyInput = fullCopyInput) =>
+      call("POST", INSTANCE_TRANSFER_LARGE_ROUTES.exportBegin, {
+        token: adaToken,
+        json,
+        capabilities: [...fullCopyCapabilities, INSTANCE_TRANSFER_LARGE_CAPABILITY],
+      });
+    const [firstBegin, repeatedBegin] = await Promise.all([largeBegin(), largeBegin()]);
+    const joinedId = field(firstBegin.body, "exportId");
+    const retryBegin = await largeBegin();
+    const retryPart = typeof joinedId === "string" ? await readPart(adaToken, joinedId, 0) : null;
+    const afterReadBegin = await largeBegin();
+    const afterReadId = field(afterReadBegin.body, "exportId");
+    if (typeof afterReadId === "string")
+      await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.exportDone, { exportId: afterReadId });
+    const otherInput = { ...fullCopyInput, includeServerPreferences: false };
+    const [otherBegin, queuedBegin, queuedRetryBegin] = await Promise.all([
+      largeBegin(otherInput),
+      largeBegin(),
+      largeBegin(),
+    ]);
+    const queuedId = field(queuedBegin.body, "exportId");
+    for (const exportId of [field(otherBegin.body, "exportId"), queuedId])
+      if (typeof exportId === "string")
+        await partsCall(adaToken, INSTANCE_TRANSFER_CHUNKS_ROUTES.exportDone, { exportId });
+    check(
+      "large transfers: two same export starts that wait for another export of the same admin give one export and do not write two",
+      otherBegin.status === 200 &&
+        queuedBegin.status === 200 &&
+        queuedRetryBegin.status === 200 &&
+        typeof queuedId === "string" &&
+        field(queuedRetryBegin.body, "exportId") === queuedId &&
+        uploads().length === 0,
+      [summary(otherBegin), summary(queuedBegin), summary(queuedRetryBegin)],
+    );
+    check(
+      "large transfers: a retried export start after the export is ready and before a part is read gives that export, and a start after a part read makes a new export",
+      retryBegin.status === 200 &&
+        typeof joinedId === "string" &&
+        field(retryBegin.body, "exportId") === joinedId &&
+        retryPart !== null &&
+        retryPart.bytes.length > 0 &&
+        afterReadBegin.status === 200 &&
+        typeof afterReadId === "string" &&
+        afterReadId !== joinedId &&
+        uploads().length === 0,
+      [summary(retryBegin), summary(afterReadBegin)],
+    );
+    check(
+      "large transfers: a repeated export start from the same admin while the export is in progress waits for that export and does not start a second one",
+      firstBegin.status === 200 &&
+        repeatedBegin.status === 200 &&
+        typeof joinedId === "string" &&
+        field(repeatedBegin.body, "exportId") === joinedId &&
+        uploads().length === 0,
+      [summary(firstBegin), summary(repeatedBegin)],
+    );
     const applyInput = {
       token: "no-such-token",
       keys: [],
@@ -18892,6 +19056,7 @@ try {
     const capabilities = [LIVE_VOICE_CAPABILITY];
     const v9 = { capabilities, protocol: TEAM_PROTOCOL_V9 };
     const starts = () => callsOf("startLiveVoice").length;
+    const current = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V10 });
     const compatibility = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
     const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: 8 });
     check(
@@ -18901,6 +19066,22 @@ try {
       [summary(compatibility), list(field(older.body, "capabilities")).length],
     );
     const start = { agentId: "agent-ada", sdp: "offer-1", voice: "maple" };
+    check(
+      "only protocol 10 clients can prepare a voice agent on the host",
+      list(field(current.body, "capabilities")).includes(VOICE_AGENT_PREPARE_CAPABILITY) &&
+        !list(field(compatibility.body, "capabilities")).includes(VOICE_AGENT_PREPARE_CAPABILITY),
+      summary(current),
+    );
+    const prepare = (agentId: string, capabilities: string[] = [VOICE_AGENT_PREPARE_CAPABILITY]) =>
+      call("POST", VOICE_AGENT_PREPARE_ROUTE, {
+        token: bobToken,
+        protocol: TEAM_PROTOCOL_V10,
+        capabilities,
+        json: { agentId },
+      });
+    const unadvertised = await prepare(start.agentId, []);
+    const missing = await prepare("agent-gone");
+    const invalid = await prepare("");
     const unsupported = await call("POST", LIVE_VOICE_ROUTES.start, { token: bobToken, json: start });
     check(
       "a start without live-voice-v1 gets 400 liveVoiceUnsupported and starts no voice",
@@ -18924,8 +19105,21 @@ try {
       json: { ...start, agentId: "agent-gone" },
     });
     accessLevels = { revision: 12, everyone: { "agent-ada": "view" }, roles: [] };
+    const denied = await prepare(start.agentId);
     const viewer = await call("POST", LIVE_VOICE_ROUTES.start, { token: bobToken, ...v9, json: start });
     accessLevels = { revision: 13, everyone: {}, roles: [] };
+    const prepared = await prepare(start.agentId);
+    check(
+      "only a member with chat access and the voice preparation capability can load a chat without a call",
+      unadvertised.status === 400 &&
+        missing.status === 404 &&
+        invalid.status === 400 &&
+        denied.status === 403 &&
+        prepared.status === 200 &&
+        isDeepStrictEqual(callsOf("prepareVoiceAgent"), [[start.agentId]]) &&
+        starts() === 0,
+      [unadvertised, missing, invalid, denied, prepared].map(summary),
+    );
     const noEvents = await call("POST", LIVE_VOICE_ROUTES.start, { token: bobToken, ...v9, json: start });
     check(
       "a voice outside the contract, a hidden or missing agent, a member who can only view, or a session with no event connection starts no voice",

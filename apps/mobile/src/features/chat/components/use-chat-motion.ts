@@ -984,7 +984,8 @@ export function useChatMotion(
     scrollToLatest();
   }, [scrollToLatest]);
   // readFromId is the row with the New line when it is in the batch: reading starts there, so that
-  // row is what reaches the top when the batch is taller than the room.
+  // row is what reaches the top when the batch is taller than the room. Without it the list follows
+  // the end.
   const followArrival = useCallback(
     (firstNewId: string, readFromId?: string) => {
       if (arrivalFrame.current !== null) return;
@@ -1031,8 +1032,10 @@ export function useChatMotion(
           measured && arrivedSizes.length >= 3
             ? first + arrivedSizes.reduce<number>((sum, size) => sum + (size ?? 0), 0) - room
             : endOffset();
-        // After a send, a reply taller than the room still keeps the list on the end.
-        if (sendPinned.current) {
+        // Rows that arrive while the chat is watched keep the list on the end however tall they are,
+        // like a messenger: after a send and between sends alike. Only a batch with the New line,
+        // which arrived while away, stops where reading starts.
+        if (sendPinned.current || readFromId === undefined) {
           growth.current = true;
           batchOverflow.set(false);
           moveTo(Math.max(state.scroll, endOffset()), CHAT_SPRING.push);

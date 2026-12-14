@@ -2020,7 +2020,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     },
     [replySession],
   );
-  const { arriving: arrivals, entrances } = useMessageArrivals(replySession.key, messages, watchesArrivals);
+  // Rows already there when the chat shows are history, not arrivals: one that mounts later, such as a
+  // row above drawn after the reveal, must not rise from the composer.
+  const { arriving: arrivals, entrances } = useMessageArrivals(
+    replySession.key,
+    messages,
+    watchesArrivals && motion.historyVisible,
+  );
   const messageColorMode = useMessageColor((state) => state.mode);
   const customMessageColor = useMessageColor((state) => state.customColor);
   const messageColorStyle = useMessageColor((state) => state.style);

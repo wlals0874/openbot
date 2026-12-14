@@ -7,7 +7,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MobileChatView } from "@/features/chat/components/agent-chat-view";
 import { firstParam } from "@/features/chat/components/use-conversation-message";
 import { useLeaveChat } from "@/features/chat/components/use-leave-chat";
+import { MobileChatView as VanillaMobileChatView } from "@/features/chat-vanilla/components/agent-chat-view";
 import { noteChatOpened } from "@/features/quick-actions/model/recent-agents";
+import { useChatEnginePreference } from "@/features/settings/model/chat-engine";
 import { useMobileWorkspaceSelector } from "@/features/workspace/context/mobile-workspace-context";
 import { findChatAgent, sameAgentApartFromMessage } from "@/features/workspace/model/directory-agents";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
@@ -36,6 +38,7 @@ export function AgentChatScreen() {
     sameChatAgent,
   );
   const openedAgentId = agent?.id;
+  const engine = useChatEnginePreference((state) => state.engine);
   useFocusEffect(
     useCallback(() => {
       if (openedAgentId) noteChatOpened(openedAgentId);
@@ -43,9 +46,12 @@ export function AgentChatScreen() {
   );
 
   if (agent) {
+    // The vanilla chat is main's (features/chat-vanilla), for comparing on a test build; a change shows when the
+    // chat is opened again.
+    const ChatView = engine === "vanilla" ? VanillaMobileChatView : MobileChatView;
     return (
-      <MobileChatView
-        key={`${agent.serverId}:${agent.id}:${resolvedMessageId ?? ""}:${focusAt ?? ""}`}
+      <ChatView
+        key={`${engine}:${agent.serverId}:${agent.id}:${resolvedMessageId ?? ""}:${focusAt ?? ""}`}
         agent={agent}
         focusMessageId={resolvedMessageId || undefined}
         onLeave={leaveChat}

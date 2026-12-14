@@ -3,6 +3,7 @@ import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settin
 import { SettingsSwitch } from "@/features/settings/components/settings-controls";
 import { SettingsPictureChoice } from "@/features/settings/components/settings-picture-choice";
 import { MotionPicture } from "@/features/settings/components/settings-pictures";
+import { saveChatEnginePreference, useChatEnginePreference } from "@/features/settings/model/chat-engine";
 import { type MotionPreference, useMotionPreferences } from "@/features/settings/model/motion";
 import { saveMotionPreference } from "@/features/settings/model/motion-storage";
 import { useReducedMotion } from "@/shared/lib/motion";
@@ -14,6 +15,7 @@ export function AnimationsSettingsScreen() {
   const { theme } = useUniwind();
   const preferences = useMotionPreferences();
   const reduced = useReducedMotion();
+  const chatEngine = useChatEnginePreference();
   const { failure, fail, clear } = useSaveFailure();
   function save(name: MotionPreference, enabled: boolean) {
     clear();
@@ -42,6 +44,20 @@ export function AnimationsSettingsScreen() {
   ];
   return (
     <SettingsContent>
+      <SettingsSection footer={t("mobile.settings.animations.chatEngineFooter")}>
+        <SettingsRow>
+          <SettingsSwitch
+            value={chatEngine.engine === "vanilla"}
+            disabled={!chatEngine.ready}
+            label={t("mobile.settings.animations.chatEngine")}
+            dark={theme === "dark"}
+            onValueChange={(vanilla) => {
+              clear();
+              void saveChatEnginePreference(vanilla ? "vanilla" : "steps").catch(fail);
+            }}
+          />
+        </SettingsRow>
+      </SettingsSection>
       <SettingsSection failure={failure} footer={t("mobile.settings.animations.motionFooter")}>
         <SettingsPictureChoice<boolean>
           label={t("mobile.settings.animations.title")}

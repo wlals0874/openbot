@@ -180,6 +180,9 @@ export const messages = {
   "mobile.settings.animations.textReveal": "답변 애니메이션",
   "mobile.settings.animations.textRevealFooter":
     "답변이 단어 단위로 입력되고 말풍선이 부드럽게 커져요. 끄면 텍스트가 도착하는 대로 표시돼요.",
+  "mobile.settings.animations.chatEngine": "바닐라 채팅",
+  "mobile.settings.animations.chatEngineFooter":
+    "켜면 이 시험 빌드의 새 스크롤과 메시지 동작 없이, 출시된 앱처럼 채팅이 스크롤되고 움직여요. 열려 있는 채팅은 다시 열면 바뀌어요.",
   "mobile.settings.animations.searchTransitions": "검색 결과 애니메이션",
   "mobile.settings.animations.searchTransitionsFooter":
     "검색 결과와 검색 메시지가 바뀔 때 짧은 흐림 효과와 함께 나타나고 사라져요. 동작이 줄어든 경우에는 페이드만 적용돼요. 끄면 바로 바뀌어요.",

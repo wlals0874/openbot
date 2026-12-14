@@ -279,6 +279,9 @@ export const messages = defineMessages("mobile.settings", {
   "mobile.settings.animations.textReveal": "Animate replies",
   "mobile.settings.animations.textRevealFooter":
     "A reply types out word by word, and its bubble grows smoothly. When this is off, the text shows as it arrives.",
+  "mobile.settings.animations.chatEngine": "Vanilla chat",
+  "mobile.settings.animations.chatEngineFooter":
+    "When this is on, chats scroll and move as in the released app, without the new scroll and message motion of this test build. A chat that is open changes when you open it again.",
   "mobile.settings.animations.searchTransitions": "Animate search results",
   "mobile.settings.animations.searchTransitionsFooter":
     "Search results and search messages fade in and out with a short blur when they change. When motion is reduced, they only fade. When this is off, they change at once.",

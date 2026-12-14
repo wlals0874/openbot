@@ -66,11 +66,13 @@ import { useAgentMentionReferences } from "@/features/chat/model/use-agent-menti
 import { useAgentMentionSkills } from "@/features/chat/model/use-agent-mention-skills";
 import { useProgressUpdates } from "@/features/chat/model/use-progress-updates";
 import { voiceAccent, voicePalette } from "@/features/chat/model/voice-palette";
+import { AgentTaskScreen as VanillaAgentTaskScreen } from "@/features/chat-vanilla/servers/screens/agent-task-screen";
 import { agentTaskHoldText } from "@/features/servers/model/agent-task-text";
 import { taskStartId } from "@/features/servers/model/task-start-id";
 import { useThreadActions } from "@/features/servers/model/use-thread-actions";
 import { useThreadOlderMessages } from "@/features/servers/model/use-thread-older-messages";
 import { useChatRowShown, useThinkingDisplayPreference } from "@/features/settings/model/chat-details";
+import { useChatEnginePreference } from "@/features/settings/model/chat-engine";
 import { useChatPullPreference } from "@/features/settings/model/chat-swipe";
 import { ConnectionStatus } from "@/features/workspace/components/connection-status";
 import { useTurnStepLines } from "@/features/workspace/components/use-agent-activity";
@@ -113,7 +115,14 @@ function onThreadDeleted(task: AgentTask, serverId: string) {
   router.dismissTo({ pathname: "/chat/[agentId]", params: { agentId: task.agentId, serverId } });
 }
 
+// The vanilla chat is main's thread screen (features/chat-vanilla), for comparing on a test build; a change
+// shows when the thread is opened again.
 export function AgentTaskScreen() {
+  const engine = useChatEnginePreference((state) => state.engine);
+  return engine === "vanilla" ? <VanillaAgentTaskScreen /> : <TestAgentTaskScreen />;
+}
+
+function TestAgentTaskScreen() {
   const { t } = useText();
   const { serverId, agentId, taskId, messageId, focusAt } = useLocalSearchParams<{
     serverId: string;

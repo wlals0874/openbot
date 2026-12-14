@@ -36,6 +36,7 @@ import { loadAppearance, useAppearance } from "@/features/settings/model/appeara
 import { loadChatBackdrop } from "@/features/settings/model/chat-backdrop";
 import { loadChatBackground } from "@/features/settings/model/chat-background";
 import { loadChatDetailPreferences } from "@/features/settings/model/chat-details";
+import { loadChatEnginePreference } from "@/features/settings/model/chat-engine";
 import { loadChatOrderPreference } from "@/features/settings/model/chat-order";
 import { loadChatPullPreference, loadChatSwipePreference } from "@/features/settings/model/chat-swipe";
 import { loadDictationLanguage } from "@/features/settings/model/dictation-language";
@@ -271,6 +272,7 @@ export default function RootLayout() {
       void loadPhotoQualityPreference().catch(() => undefined);
       void loadCameraPreferences().catch(() => undefined);
       void loadChatSwipePreference().catch(() => undefined);
+      void loadChatEnginePreference().catch(() => undefined);
       void loadChatPullPreference().catch(() => undefined);
       void loadLiveActivitiesPreference().catch(() => undefined);
       void loadPushNotificationPreference().catch(() => undefined);

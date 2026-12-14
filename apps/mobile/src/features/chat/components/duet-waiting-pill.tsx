@@ -135,7 +135,6 @@ export function DuetWaitingPill({
   accent,
   fill,
   pillRef,
-  onLayout,
 }: {
   label: string;
   // The width the row has for the pill. A longer status is cut to one line.
@@ -145,7 +144,6 @@ export function DuetWaitingPill({
   accent: ColorValue;
   fill?: string;
   pillRef: AnimatedRef<ViewInstance>;
-  onLayout: () => void;
 }) {
   const reducedMotion = useReducedMotion();
   const receipt = useContext(DuetReceiptContext);
@@ -178,29 +176,34 @@ export function DuetWaitingPill({
     if (!ready || measuredLabel !== label || measuredLabel === shown.label) return;
     setShown({ label: measuredLabel, words: shownWords });
     if (!shown.label || reducedMotion) return;
-    const t = clock.get() - lead.get();
-    if (t >= WORDS_IN[0] && t < CLOSE[0]) {
-      setLeaving(shown);
-      scheduleOnUI(() => {
-        "worklet";
+    // The old words wait unseen; they leave only if the new ones swap in over them.
+    setLeaving(shown);
+    scheduleOnUI(() => {
+      "worklet";
+      const t = clock.get() - lead.get();
+      // Still flying in or opening: the new words come in as the old ones would have.
+      if (t < WORDS_IN[0]) return;
+      if (t < CLOSE[0]) {
         swap.set(0);
         swap.set(withTiming(1, { ...LINEAR, duration: SWAP_MS }));
         clock.set(lead.get() + WORDS_RISE[1]);
         clock.set(withTiming(lead.get() + END, { ...LINEAR, duration: END - WORDS_RISE[1] }));
-      });
-      return;
-    }
-    scheduleOnUI(() => {
-      "worklet";
-      openFrom.set(DUET_PILL.dotsWidth);
+        return;
+      }
+      // Closing or closed: reopen from the width it has now, with the dot in its place.
+      const start = openFrom.get();
+      const open = start + (labelWidth.get() - start) * eased(t, OPEN);
+      openFrom.set(open + (DUET_PILL.dotsWidth - open) * eased(t, CLOSE));
+      flying.set(false);
       clock.set(lead.get() + OPEN[0]);
       clock.set(withTiming(lead.get() + END, { ...LINEAR, duration: END - OPEN[0] }));
     });
-  }, [ready, measuredLabel, label, shown, shownWords, reducedMotion, clock, lead, openFrom, swap]);
+  }, [ready, measuredLabel, label, shown, shownWords, reducedMotion, clock, lead, openFrom, swap, labelWidth, flying]);
   useEffect(() => {
     if (!ready || clock.get() > 0) return;
     if (reducedMotion) {
-      clock.set(END);
+      // The pill shows open with its words, and stays so.
+      clock.set(WORDS_RISE[1]);
       return;
     }
     const from = receipt?.dotRef;
@@ -267,6 +270,7 @@ export function DuetWaitingPill({
       {/* The words' own width, measured where nothing narrows them. */}
       <View pointerEvents="none" style={{ position: "absolute", opacity: 0, left: 0, top: 0, width: MEASURE_ROOM }}>
         <View
+          key={label}
           style={{ alignSelf: "flex-start" }}
           onLayout={(event) => setMeasured({ label, width: Math.ceil(event.nativeEvent.layout.width) })}
         >
@@ -279,7 +283,6 @@ export function DuetWaitingPill({
         ref={pillRef}
         collapsable={false}
         style={[{ height: DUET_PILL.height, overflow: "hidden" }, ROUND, box]}
-        onLayout={onLayout}
       >
         <Animated.View
           className={fill ? undefined : "bg-control/60"}

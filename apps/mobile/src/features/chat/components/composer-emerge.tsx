@@ -71,6 +71,9 @@ const POP_MS = 350;
 const POP_FROM = 0.5;
 const POP_SHOW_MS = 80;
 const POP_ORIGIN = { left: "0% 100%", right: "100% 100%" } as const;
+// The clip's room above and beside a popping bubble, so its overshoot (about 2.6%) is not cut. Only
+// the clip's bottom, the composer's edge, cuts it.
+const POP_ROOM = { marginTop: -12, paddingTop: 12, marginHorizontal: -10, paddingHorizontal: 10 } as const;
 // Its climb from the composer keeps step with the duet's list move.
 const POP_RISE = { duration: 400, easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMotion.Never };
 
@@ -155,7 +158,8 @@ export function ComposerEmerge({
     // Move the clip so its bottom sits on the composer's top edge, and never above the row's top.
     const next = Math.min(lift.get(), card.pageY - top - anchor.height);
     shift.set(Math.max(next, -anchor.height - 1));
-    const settled = next >= 0 && lift.get() === 0 && elapsed.get() >= REDUCED_FADE_MS && !moving?.get();
+    const settled =
+      next >= 0 && lift.get() === 0 && elapsed.get() >= (pop ? POP_MS : REDUCED_FADE_MS) && !moving?.get();
     clear.set(settled ? clear.get() + 1 : 0);
     if (clear.get() === CLEAR_FRAMES) scheduleOnRN(setWatching, false);
   });
@@ -208,7 +212,7 @@ export function ComposerEmerge({
   );
   return (
     <Animated.View ref={anchorRef} collapsable={false} exiting={exiting} style={gone ? GONE : undefined}>
-      <Animated.View style={[{ overflow: "hidden" }, clipStyle]}>
+      <Animated.View style={[{ overflow: "hidden" }, pop && rise ? POP_ROOM : null, clipStyle]}>
         {rise && !reducedMotion ? <EmergeClockContext value={elapsed}>{content}</EmergeClockContext> : content}
       </Animated.View>
     </Animated.View>

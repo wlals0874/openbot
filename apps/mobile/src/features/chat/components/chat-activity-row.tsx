@@ -293,7 +293,6 @@ export function ChatActivityRow({
                 accent={accent}
                 fill={fill}
                 pillRef={pillRef}
-                onLayout={place}
               />
             ) : (
               <Animated.View

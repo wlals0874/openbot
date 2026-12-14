@@ -2806,7 +2806,6 @@ export const ChatMessageList = memo(function ChatMessageList({
       accessibilityLabel: `${activityAgent?.name ?? target.name}: ${activityLabel}`,
       agent: activityAgent,
       step: activity?.phase === "working" ? activity.step : undefined,
-      waiting: activity?.phase === "waiting",
       mood: animateActivity ? agentActivityMood(activity) : "idle",
       online,
       animateAvatar: animateActivity,

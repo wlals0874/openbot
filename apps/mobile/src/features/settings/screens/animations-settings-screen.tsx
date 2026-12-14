@@ -20,7 +20,7 @@ export function AnimationsSettingsScreen() {
     void saveMotionPreference(name, enabled).catch(fail);
   }
   const animations: {
-    name: Exclude<MotionPreference, "allAnimations" | "composerResize">;
+    name: Exclude<MotionPreference, "allAnimations" | "composerResize" | "duetChat">;
     label: string;
     footer: string;
   }[] = [

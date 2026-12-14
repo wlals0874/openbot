@@ -7,6 +7,8 @@ export interface MotionPreferences {
   composerResize: boolean;
   textReveal: boolean;
   searchTransitions: boolean;
+  // The chat moves as the lab's duet does (CHAT_MOTION_DUET). Turned on from the chat lab.
+  duetChat: boolean;
 }
 
 export type MotionPreference = keyof MotionPreferences;
@@ -17,6 +19,7 @@ const DEFAULTS: MotionPreferences = {
   composerResize: true,
   textReveal: true,
   searchTransitions: true,
+  duetChat: false,
 };
 export const MOTION_PREFERENCE_NAMES: readonly MotionPreference[] = [
   "allAnimations",
@@ -24,6 +27,7 @@ export const MOTION_PREFERENCE_NAMES: readonly MotionPreference[] = [
   "composerResize",
   "textReveal",
   "searchTransitions",
+  "duetChat",
 ];
 
 export const useMotionPreferences = create<MotionPreferences & { ready: boolean }>(() => ({

@@ -1,8 +1,8 @@
 import { createContext } from "react";
 import { CHAT_MOTION } from "../model/chat-motion-tokens";
 
-// Values the chat motion lab can change to try a variant on the real parts. The chat itself never
-// provides this context, so it always runs on the defaults.
+// Values the chat motion lab can change to try a variant on the real parts. The chat provides only
+// the duet's set, when the duet is turned on for it from the lab (the duetChat motion preference).
 export type ChatMotionTuning = {
   // The rate a send ghost closes its width at. Null: on the same spring as its place.
   ghostWidthOmega: number | null;
@@ -20,6 +20,15 @@ export const CHAT_MOTION_DEFAULTS: ChatMotionTuning = {
   replyMorphMs: CHAT_MOTION.replyMorph,
   duetWaiting: false,
   textReveal: true,
+};
+
+// The duet, as the lab's "all duet" plays it: the send ghost closes its width first, a reply grows out
+// of its pill in 200ms, the waiting row is the dot pill, and a reply's words are simply there.
+export const CHAT_MOTION_DUET: ChatMotionTuning = {
+  ghostWidthOmega: 28,
+  replyMorphMs: 200,
+  duetWaiting: true,
+  textReveal: false,
 };
 
 export const ChatMotionTuningContext = createContext<ChatMotionTuning>(CHAT_MOTION_DEFAULTS);

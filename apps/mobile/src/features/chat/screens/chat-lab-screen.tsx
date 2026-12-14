@@ -11,7 +11,11 @@ import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat
 import { ChatHeader } from "@/features/chat/components/chat-header";
 import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
-import { CHAT_MOTION_DEFAULTS, ChatMotionTuningContext } from "@/features/chat/components/chat-motion-tuning";
+import {
+  CHAT_MOTION_DEFAULTS,
+  CHAT_MOTION_DUET,
+  ChatMotionTuningContext,
+} from "@/features/chat/components/chat-motion-tuning";
 import { DuetReceiptContext } from "@/features/chat/components/duet-waiting-pill";
 import { SendGhostLayer, useSendGhost } from "@/features/chat/components/send-ghost";
 import { useChatMotion } from "@/features/chat/components/use-chat-motion";
@@ -19,6 +23,8 @@ import { latestButtonShown } from "@/features/chat/model/chat-arrival-policy";
 import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import type { ChatBubbleMessage, ChatMessage } from "@/features/chat/model/chat-messages";
 import type { AgentChatTarget } from "@/features/chat/model/chat-target";
+import { useMotionPreferences } from "@/features/settings/model/motion";
+import { saveMotionPreference } from "@/features/settings/model/motion-storage";
 import type { MobileAgent } from "@/features/workspace/model/workspace-types";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedTransparency } from "@/shared/lib/use-reduced-transparency";
@@ -100,8 +106,6 @@ const TYPE_EVERY_MS = 28;
 const KEYBOARD_WAIT_MS = 450;
 // The variants from the duet recording (reports/duet-apply-plan.md): the ghost's width closes ahead of its
 // place (about 230ms against 370ms), and a one-line reply grows out of its pill in about 200ms.
-const DUET_WIDTH_OMEGA = 28;
-const DUET_REPLY_MORPH_MS = 200;
 
 type Scene = "one" | "two" | "photo" | "long" | "twice" | "reading" | "sendup" | "kb" | "reset";
 const SCENES: { scene: Scene; label: string }[] = [
@@ -151,6 +155,7 @@ export function ChatLabScreen() {
   // The duet shows a reply's words line by line, never word by word.
   const [textReveal, setTextReveal] = useState(true);
 
+  const duetChat = useMotionPreferences((state) => state.duetChat);
   const allDuet = widthFirst && quickMorph && !waitAtOnce && duetWaiting && !textReveal;
   const setAllDuet = (on: boolean) => {
     setWidthFirst(on);
@@ -161,8 +166,8 @@ export function ChatLabScreen() {
   };
   const tuning = useMemo(
     () => ({
-      ghostWidthOmega: widthFirst ? DUET_WIDTH_OMEGA : CHAT_MOTION_DEFAULTS.ghostWidthOmega,
-      replyMorphMs: quickMorph ? DUET_REPLY_MORPH_MS : CHAT_MOTION_DEFAULTS.replyMorphMs,
+      ghostWidthOmega: widthFirst ? CHAT_MOTION_DUET.ghostWidthOmega : CHAT_MOTION_DEFAULTS.ghostWidthOmega,
+      replyMorphMs: quickMorph ? CHAT_MOTION_DUET.replyMorphMs : CHAT_MOTION_DEFAULTS.replyMorphMs,
       duetWaiting,
       // The duet's reply has no writing effect.
       textReveal: textReveal && !duetWaiting,
@@ -506,6 +511,11 @@ export function ChatLabScreen() {
                 contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
               >
                 {chip(allDuet ? "전부 듀엣: 켬" : "전부 듀엣: 끔", () => setAllDuet(!allDuet), allDuet)}
+                {chip(
+                  duetChat ? "실제 채팅에 듀엣: 켬" : "실제 채팅에 듀엣: 끔",
+                  () => void saveMotionPreference("duetChat", !duetChat),
+                  duetChat,
+                )}
                 {chip(
                   textReveal ? "답 글자 효과: 켬 (지금)" : "답 글자 효과: 끔",
                   () => setTextReveal((on) => !on),

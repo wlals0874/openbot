@@ -259,6 +259,9 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
 }
 // A row that takes back its last size this soon is flipping between two layouts.
 const ROW_FLIP_MS = 1000;
+// Diagnostics: a later change of a row's size this far is logged, a growth at most this often a row.
+const ROW_RESIZE_REPORT = 4;
+const ROW_RESIZE_GAP_MS = 1000;
 const ESTIMATED_ROW_SIZE = 73;
 // How long the prepend diagnostic waits for the size change that carries the added rows.
 const PREPEND_SETTLE_MS = 1000;
@@ -2513,6 +2516,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const remeasure = useRef(NO_REMEASURE);
   // Each row's last change in size, to tell a row that goes back and forth between two sizes.
   const lastResize = useRef(new Map<string, { from: number; to: number; at: number }>());
+  const resizeLogged = useRef(new Map<string, number>());
   const remeasureTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -2534,6 +2538,23 @@ export const ChatMessageList = memo(function ChatMessageList({
           to: Math.round(size),
           ms: now - last.at,
         });
+      // A row that changes size after its first measure moves every row past it. A growing row logs
+      // at most once a second, so a streaming reply doesn't flood the log; a shrink always logs.
+      const logged = resizeLogged.current.get(itemKey) ?? 0;
+      if (
+        measuredRows.current.ids.has(itemKey) &&
+        Math.abs(size - previous) >= ROW_RESIZE_REPORT &&
+        (size < previous || now - logged >= ROW_RESIZE_GAP_MS)
+      ) {
+        resizeLogged.current.set(itemKey, now);
+        diag("chat.rowResize", {
+          index,
+          kind: itemData.kind,
+          from: Math.round(previous),
+          to: Math.round(size),
+          offset: Math.round(motion.scrollOffset.get()),
+        });
+      }
       lastResize.current.set(itemKey, { from: previous, to: size, at: now });
       rememberRowSize(rowSizes, sizeScope, itemKey, size);
       saveRowSizesSoon();
@@ -2556,7 +2577,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         return next.size ? next : NO_IDS;
       });
     },
-    [historyVisible, sizeScope],
+    [historyVisible, sizeScope, motion.scrollOffset],
   );
   const pendingReveal = awaitingKey !== "" || handoffIds.size > 0 || settlingIds.size > 0;
   const promptController = questionForm?.messageId ? questionForm : undefined;

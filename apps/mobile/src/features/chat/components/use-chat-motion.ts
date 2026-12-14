@@ -116,6 +116,11 @@ const LATEST_SWAP_OUT_MS = 150;
 const LATEST_SWAP_IN_MS = 200;
 // The old rows come back if the latest ones have not arrived by then.
 const LATEST_SWAP_GIVE_UP_MS = 3000;
+// Diagnostics: a one-frame move of the list this far is logged with what made it, and the frames
+// before a jump go with it.
+const SNAP_REPORT = 8;
+const JUMP_REPORT = 20;
+const JUMP_TRAIL = 6;
 // An arrival held for one more look keeps the way to run its frames again.
 type HeldArrival = ArrivalPass & { again: () => void };
 
@@ -631,6 +636,14 @@ export function useChatMotion(
           return;
         }
         if (driver === "place") {
+          // Diagnostics: a place moves the list in one frame, so a far one is a jump the person sees.
+          if (Math.abs(target - scrollOffset.get()) >= SNAP_REPORT)
+            scheduleOnRN(diag, "chat.place", {
+              from: Math.round(scrollOffset.get()),
+              to: Math.round(target),
+              owner: request.owner,
+              content: Math.round(content.get()),
+            });
           scrollTo(scrollViewRef, 0, target, false);
           return;
         }
@@ -678,8 +691,17 @@ export function useChatMotion(
             !dragging.get() &&
             !momentum.get() &&
             !keyboardMoving.get()
-          )
+          ) {
+            // Diagnostics: the spring ended away from where the list is, so the last frame snaps.
+            if (Math.abs(target - scrollOffset.get()) >= SNAP_REPORT)
+              scheduleOnRN(diag, "chat.settleSnap", {
+                from: Math.round(scrollOffset.get()),
+                to: Math.round(target),
+                owner: request.owner,
+                content: Math.round(content.get()),
+              });
             scrollTo(scrollViewRef, 0, target, false);
+          }
         };
         position.set(
           easedMoves && !reducedMotion
@@ -709,6 +731,7 @@ export function useChatMotion(
       reducedMotion,
       scrollViewRef,
       easedMoves,
+      content,
     ],
   );
   const moveTo = useCallback(
@@ -865,6 +888,12 @@ export function useChatMotion(
           sendHold.set(false);
           keyboardRide.set(true);
           rideFrom.set({ offset: scrollOffset.get(), obstruction, target });
+          scheduleOnRN(diag, "chat.kbRide", {
+            offset: Math.round(scrollOffset.get()),
+            from: Math.round(obstruction),
+            to: Math.round(target),
+            following: following.get(),
+          });
         }
         if (!moving.get()) return;
         cancelAnimation(position);
@@ -1283,16 +1312,28 @@ export function useChatMotion(
       scheduleOnRN(setUserScrolled, true);
     },
   );
-  // Diagnostics: one-frame offset jumps of 40pt or more that no finger made, with the sizes that
-  // moved and whether one of our springs or the keyboard was running.
+  // Diagnostics: one-frame offset jumps of 20pt or more that no finger made, with the sizes that
+  // moved, whether one of our springs or the keyboard was running, and the frames just before.
+  const jumpTrail = useSharedValue<{ ms: number; y: number; c: number; i: number; k: number }[]>([]);
   useAnimatedReaction(
     () => ({ y: scrollOffset.get(), c: content.get(), k: keyboardHeight.get(), i: insetHeight.get() }),
     (now, before) => {
+      const trail = jumpTrail.get();
+      jumpTrail.set([
+        ...trail.slice(-(JUMP_TRAIL - 1)),
+        { ms: Date.now(), y: Math.round(now.y), c: Math.round(now.c), i: Math.round(now.i), k: Math.round(now.k) },
+      ]);
       if (!before || !revealed.get() || dragging.get()) return;
-      if (Math.abs(now.y - before.y) < 40) return;
+      if (Math.abs(now.y - before.y) < JUMP_REPORT) return;
       // A long glide of ours moves this far by itself; it counts only when a size changed with it.
       if (moving.get() && now.c === before.c && now.i === before.i) return;
+      // A fling moves this far by itself too, unless a size changed with it.
+      if (momentum.get() && now.c === before.c && now.i === before.i) return;
+      const at = Date.now();
       scheduleOnRN(diag, "chat.offsetJump", {
+        trail: trail.map((frame) => ({ ...frame, ms: frame.ms - at })),
+        momentum: momentum.get(),
+        following: following.get(),
         from: Math.round(before.y),
         to: Math.round(now.y),
         content: Math.round(now.c),

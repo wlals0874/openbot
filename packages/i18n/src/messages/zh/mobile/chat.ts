@@ -583,6 +583,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} 分 {seconds} 秒",
   "mobile.chat.thinking.statusLive": "实时 · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "显示此轮的每个想法",
+  "mobile.chat.readReceipt": "已读",
   "mobile.chat.thinking.empty": "此轮没有可显示的想法。",
   "mobile.chat.thinking.latest": "最新",
   "mobile.chat.history.loadingOlder": "更早的消息加载中…",

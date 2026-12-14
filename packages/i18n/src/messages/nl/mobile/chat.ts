@@ -569,6 +569,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} min {seconds} s",
   "mobile.chat.thinking.statusLive": "Live · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "Toont elke gedachte van deze beurt",
+  "mobile.chat.readReceipt": "Gelezen",
   "mobile.chat.thinking.empty": "Geen gedachten voor deze beurt.",
   "mobile.chat.thinking.latest": "Nieuwste",
   "mobile.chat.history.loadingOlder": "Oudere berichten laden…",

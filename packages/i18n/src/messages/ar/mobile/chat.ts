@@ -733,6 +733,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} د {seconds} ث",
   "mobile.chat.thinking.statusLive": "مباشر · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "يعرض كل فكرة في هذا الدور",
+  "mobile.chat.readReceipt": "تمت القراءة",
   "mobile.chat.thinking.empty": "لا أفكار لعرضها في هذا الدور.",
   "mobile.chat.thinking.latest": "الأحدث",
   "mobile.chat.history.loadingOlder": "جارٍ تحميل الرسائل الأقدم…",

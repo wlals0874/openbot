@@ -82,13 +82,15 @@ const EASE = { easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMo
 const WORDS_PLACE = { position: "absolute", left: LABEL_X, top: 0, bottom: 0, justifyContent: "center" } as const;
 const ROUND = { borderRadius: DUET_PILL.height / 2, borderCurve: "circular" } as const;
 
-// The read mark under the last sent message, which the lab names. Its dot is where the waiting row's
-// dot flies from, once.
+// The read mark under the last sent message. Its dot is where the waiting row's dot flies from, once.
+// The lab reads its message after a set time; the chat says when the agent has taken it in (read),
+// and the mark's word shows only from then.
 export type DuetReceipt = {
   messageId: string | null;
   label: string;
   dotRef: AnimatedRef<ViewInstance>;
   flown: SharedValue<boolean>;
+  read?: boolean;
 };
 export const DuetReceiptContext = createContext<DuetReceipt | null>(null);
 
@@ -104,13 +106,19 @@ function eased(t: number, span: readonly [number, number]): number {
 
 export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
   const { flown, dotRef, label } = receipt;
+  const told = receipt.read !== undefined;
+  const isRead = receipt.read === true;
   const read = useSharedValue(0);
   const grey = useThemeColor("muted");
   const red = useThemeColor("accent");
   useEffect(() => {
     flown.set(false);
-    read.set(withDelay(READ_AFTER_MS, withTiming(1, { ...LINEAR, duration: READ_TURN_MS })));
-  }, [flown, read]);
+    if (!told) read.set(withDelay(READ_AFTER_MS, withTiming(1, { ...LINEAR, duration: READ_TURN_MS })));
+  }, [flown, read, told]);
+  useEffect(() => {
+    if (told) read.set(withTiming(isRead ? 1 : 0, { ...LINEAR, duration: READ_TURN_MS }));
+  }, [told, isRead, read]);
+  const word = useAnimatedStyle(() => ({ opacity: told ? read.get() : 1 }));
   const dot = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(read.get(), [0, 1], [grey, red]),
     opacity: flown.get() ? 0 : 1,
@@ -134,9 +142,11 @@ export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
         collapsable={false}
         style={[{ width: RECEIPT_DOT, height: RECEIPT_DOT, borderRadius: RECEIPT_DOT / 2 }, dot]}
       />
-      <Typography.Paragraph type="body-xs" style={{ color: grey }}>
-        {label}
-      </Typography.Paragraph>
+      <Animated.View style={word}>
+        <Typography.Paragraph type="body-xs" style={{ color: grey }}>
+          {label}
+        </Typography.Paragraph>
+      </Animated.View>
     </Animated.View>
   );
 }

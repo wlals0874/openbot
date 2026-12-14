@@ -603,6 +603,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} min {seconds} s",
   "mobile.chat.thinking.statusLive": "Ao vivo · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "Mostra cada pensamento deste turno",
+  "mobile.chat.readReceipt": "Lido",
   "mobile.chat.thinking.empty": "Nenhum pensamento para mostrar neste turno.",
   "mobile.chat.thinking.latest": "Mais recente",
   "mobile.chat.history.loadingOlder": "Carregando mensagens mais antigas…",

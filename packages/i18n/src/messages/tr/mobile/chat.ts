@@ -602,6 +602,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} dk {seconds} sn",
   "mobile.chat.thinking.statusLive": "Canlı · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "Bu turdaki her düşünceyi gösterir",
+  "mobile.chat.readReceipt": "Okundu",
   "mobile.chat.thinking.empty": "Bu tur için gösterilecek düşünce yok.",
   "mobile.chat.thinking.latest": "En yeni",
   "mobile.chat.history.loadingOlder": "Eski mesajlar yükleniyor…",

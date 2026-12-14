@@ -614,6 +614,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} min {seconds} s",
   "mobile.chat.thinking.statusLive": "En direct · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "Affiche chaque réflexion de ce tour",
+  "mobile.chat.readReceipt": "Lu",
   "mobile.chat.thinking.empty": "Aucune réflexion à afficher pour ce tour.",
   "mobile.chat.thinking.latest": "Récent",
   "mobile.chat.history.loadingOlder": "Chargement des messages plus anciens…",

@@ -601,6 +601,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes}分{seconds}秒",
   "mobile.chat.thinking.statusLive": "ライブ · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "このターンの各思考を表示します",
+  "mobile.chat.readReceipt": "既読",
   "mobile.chat.thinking.empty": "このターンに表示できる思考はありません。",
   "mobile.chat.thinking.latest": "最新",
   "mobile.chat.history.loadingOlder": "以前のメッセージを読み込み中…",

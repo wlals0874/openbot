@@ -704,6 +704,7 @@ export const messages = {
   "mobile.chat.thinking.minutes": "{minutes} мин {seconds} с",
   "mobile.chat.thinking.statusLive": "В эфире · {steps} · {duration}",
   "mobile.chat.thinking.openHint": "Показывает каждую мысль этого хода",
+  "mobile.chat.readReceipt": "Прочитано",
   "mobile.chat.thinking.empty": "Для этого хода нет мыслей.",
   "mobile.chat.thinking.latest": "Новое",
   "mobile.chat.history.loadingOlder": "Загрузка предыдущих сообщений…",

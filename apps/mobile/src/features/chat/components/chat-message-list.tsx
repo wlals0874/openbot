@@ -134,6 +134,14 @@ import {
   WAITING_OUT_MS,
 } from "@/features/chat/model/chat-motion-tokens";
 import { rememberChatPlace } from "@/features/chat/model/chat-scroll-memory";
+import {
+  addRemeasure,
+  createRowSizeMemory,
+  keptRowSize,
+  NO_REMEASURE,
+  rememberRowSize,
+  rowSizeScope,
+} from "@/features/chat/model/row-size-memory";
 import type { TurnStepsSummary } from "@/features/chat/model/turn-thinking";
 import { readableOn } from "@/features/onboarding/model/onboarding-colors";
 import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
@@ -250,6 +258,10 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
 const ESTIMATED_ROW_SIZE = 73;
 // How long the prepend diagnostic waits for the size change that carries the added rows.
 const PREPEND_SETTLE_MS = 1000;
+// Row heights as last measured, for every list of this session (row-size-memory).
+const rowSizes = createRowSizeMemory();
+// The remeasure summary is logged once rows have stopped changing for this long.
+const REMEASURE_REPORT_MS = 600;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
 const DRAW_SCREENS = 1;
 const OPENING_DRAW_SCREENS = 0.1;
@@ -2360,10 +2372,35 @@ export const ChatMessageList = memo(function ChatMessageList({
     return () => clearTimeout(timer);
   }, [settlingIds]);
   const historyVisible = motion.historyVisible;
+  // A row starts at the height it had when last shown here, so its first measure moves nothing.
+  const sizeScope = rowSizeScope(conversationKey, screen.width, screen.fontScale);
+  const keptSize = useCallback((row: VisibleMessage) => keptRowSize(rowSizes, sizeScope, row.id), [sizeScope]);
+  const measuredRows = useRef({ scope: sizeScope, ids: new Set<string>() });
+  const remeasure = useRef(NO_REMEASURE);
+  const remeasureTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (remeasureTimer.current) clearTimeout(remeasureTimer.current);
+    },
+    [],
+  );
   const onItemSizeChanged = useCallback<NonNullable<LegendListProps<VisibleMessage>["onItemSizeChanged"]>>(
     ({ index, itemData, itemKey, previous, size }) => {
       if (historyVisible && previous === ESTIMATED_ROW_SIZE && Math.abs(size - previous) >= 40)
         diag("chat.rowEstimate", { index, kind: itemData.kind, previous, size });
+      rememberRowSize(rowSizes, sizeScope, itemKey, size);
+      // Only a row's first measure is a remeasure: later changes are its content growing.
+      if (measuredRows.current.scope !== sizeScope) measuredRows.current = { scope: sizeScope, ids: new Set() };
+      if (!measuredRows.current.ids.has(itemKey)) {
+        measuredRows.current.ids.add(itemKey);
+        remeasure.current = addRemeasure(remeasure.current, previous, size);
+        if (remeasureTimer.current) clearTimeout(remeasureTimer.current);
+        remeasureTimer.current = setTimeout(() => {
+          remeasureTimer.current = null;
+          if (remeasure.current.count) diag("chat.remeasure", remeasure.current);
+          remeasure.current = NO_REMEASURE;
+        }, REMEASURE_REPORT_MS);
+      }
       setSettlingIds((current) => {
         if (!current.has(itemKey)) return current;
         const next = new Set(current);
@@ -2371,7 +2408,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         return next.size ? next : NO_IDS;
       });
     },
-    [historyVisible],
+    [historyVisible, sizeScope],
   );
   const pendingReveal = awaitingKey !== "" || handoffIds.size > 0 || settlingIds.size > 0;
   const promptController = questionForm?.messageId ? questionForm : undefined;
@@ -2984,6 +3021,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         keyExtractor={rowKey}
         getItemType={routineRowType}
         getFixedItemSize={emptyReplySize}
+        getEstimatedItemSize={keptSize}
         onItemSizeChanged={onItemSizeChanged}
         renderItem={renderRow}
         recycleItems={false}
@@ -3031,6 +3069,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       dataKey,
       routineRowType,
       emptyReplySize,
+      keptSize,
       onItemSizeChanged,
       estimatedListSize,
       drawDistance,

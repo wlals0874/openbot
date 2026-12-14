@@ -83,6 +83,9 @@ const DOTS_IN = [1320, 1470] as const;
 const DOTS_FORM = [OPEN[1] - 200, OPEN[1]] as const;
 export const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
+// In the chat the word fades in slowly, sliding a little in from the right.
+const READ_FADE_MS = 400;
+const READ_SLIDE = 6;
 const READ_STAY_MS = 700;
 // The waiting dot breathes: it grows by this share and back, once in this time.
 const BREATH_MS = 1200;
@@ -136,9 +139,11 @@ export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
     if (!told) read.set(withDelay(READ_AFTER_MS, withTiming(1, { ...LINEAR, duration: READ_TURN_MS })));
   }, [flown, read, told]);
   useEffect(() => {
-    if (told) read.set(withTiming(isRead ? 1 : 0, { ...LINEAR, duration: READ_TURN_MS }));
+    if (told) read.set(withTiming(isRead ? 1 : 0, { ...EASE, duration: READ_FADE_MS }));
   }, [told, isRead, read]);
-  const word = useAnimatedStyle(() => ({ opacity: told ? read.get() : 1 }));
+  const word = useAnimatedStyle(() =>
+    told ? { opacity: read.get(), transform: [{ translateX: READ_SLIDE * (1 - read.get()) }] } : { opacity: 1 },
+  );
   const dot = useAnimatedStyle(() => ({
     backgroundColor: interpolateColor(read.get(), [0, 1], [grey, red]),
     opacity: flown.get() ? 0 : 1,

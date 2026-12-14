@@ -257,6 +257,8 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
   if (message.kind === "routine-run-group") return routineGroupKind(routineGroups, message);
   return message.kind;
 }
+// A row that takes back its last size this soon is flipping between two layouts.
+const ROW_FLIP_MS = 1000;
 const ESTIMATED_ROW_SIZE = 73;
 // How long the prepend diagnostic waits for the size change that carries the added rows.
 const PREPEND_SETTLE_MS = 1000;
@@ -2450,6 +2452,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   const keptSize = useCallback((row: VisibleMessage) => keptRowSize(rowSizes, sizeScope, row.id), [sizeScope]);
   const measuredRows = useRef({ scope: sizeScope, ids: new Set<string>() });
   const remeasure = useRef(NO_REMEASURE);
+  // Each row's last change in size, to tell a row that goes back and forth between two sizes.
+  const lastResize = useRef(new Map<string, { from: number; to: number; at: number }>());
   const remeasureTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -2461,6 +2465,17 @@ export const ChatMessageList = memo(function ChatMessageList({
     ({ index, itemData, itemKey, previous, size }) => {
       if (historyVisible && previous === ESTIMATED_ROW_SIZE && Math.abs(size - previous) >= 40)
         diag("chat.rowEstimate", { index, kind: itemData.kind, previous, size });
+      const now = Date.now();
+      const last = lastResize.current.get(itemKey);
+      if (last && now - last.at < ROW_FLIP_MS && last.to === previous && Math.abs(last.from - size) < 1)
+        diag("chat.rowFlip", {
+          index,
+          kind: itemData.kind,
+          from: Math.round(previous),
+          to: Math.round(size),
+          ms: now - last.at,
+        });
+      lastResize.current.set(itemKey, { from: previous, to: size, at: now });
       rememberRowSize(rowSizes, sizeScope, itemKey, size);
       saveRowSizesSoon();
       // Only a row's first measure is a remeasure: later changes are its content growing.

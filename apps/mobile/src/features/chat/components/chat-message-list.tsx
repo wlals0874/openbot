@@ -2828,7 +2828,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
   const dataKey = `${conversationKey}:${motion.latestGeneration}`;
   const drawDistance = Math.max(
-    Math.round(screen.height * (historyVisible ? DRAW_SCREENS : OPENING_DRAW_SCREENS)),
+    Math.round(screen.height * (historyVisible || motion.drawWide ? DRAW_SCREENS : OPENING_DRAW_SCREENS)),
     motion.glideReach,
   );
   const {

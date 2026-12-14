@@ -79,6 +79,8 @@ const ANDROID_PLACE_FRAMES = 2;
 const ANDROID_PLACE_TIMEOUT_MS = 250;
 const OPENING_FOLLOW_MS = 600;
 const LANDED_DISTANCE = 2;
+// Frames the content height must hold still before a chat shows.
+const STEADY_FRAMES = 2;
 const LANDING_FALLBACK_MS = 1000;
 // A cached chat waits this long for the server history before it shows, so rows that arrive
 // right after opening do not push a visible list.
@@ -212,6 +214,8 @@ export function useChatMotion(
   const atLatestNow = useRef(false);
   const [userScrolled, setUserScrolled] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
+  // Rows above the screen are drawn before the reveal, so their first measure moves a hidden list.
+  const [drawWide, setDrawWide] = useState(false);
 
   const [sendSettling, setSendSettling] = useState(false);
   const [glideReach, setGlideReach] = useState(0);
@@ -359,6 +363,10 @@ export function useChatMotion(
   useLayoutEffect(() => {
     if (holdOpening) heldOpening.current = true;
     if (shown.current || !listPlaced || !ready || holdOpening || waitingCatchUp) return;
+    if (!drawWide) {
+      setDrawWide(true);
+      return;
+    }
     const waitStarted = catchUpStarted.current;
     if (waitStarted !== null && waitStarted > 0) {
       diag("chat.openingWait", { ms: Date.now() - waitStarted, capped: catchUpWaited && catchingUp });
@@ -376,9 +384,14 @@ export function useChatMotion(
     }
     perfMarks.stage("landing");
     const started = Date.now();
+    let lastContent = -1;
+    let steadyFrames = 0;
     const landed = () => {
       const state = listRef.current?.getState();
-      return !state || state.distanceFromEnd <= LANDED_DISTANCE || Date.now() - started >= LANDING_FALLBACK_MS;
+      if (!state || Date.now() - started >= LANDING_FALLBACK_MS) return true;
+      steadyFrames = state.contentLength === lastContent ? steadyFrames + 1 : 0;
+      lastContent = state.contentLength;
+      return steadyFrames >= STEADY_FRAMES && state.distanceFromEnd <= LANDED_DISTANCE;
     };
     if (landed()) {
       reveal();
@@ -390,7 +403,7 @@ export function useChatMotion(
       else frame = requestAnimationFrame(land);
     });
     return () => cancelAnimationFrame(frame);
-  }, [listPlaced, ready, holdOpening, hasRows, reveal, waitingCatchUp, catchUpWaited, catchingUp]);
+  }, [listPlaced, ready, holdOpening, hasRows, reveal, waitingCatchUp, catchUpWaited, catchingUp, drawWide]);
   useEffect(() => {
     if (historyVisible && hasRows) perfMarks.historyShown();
   }, [historyVisible, hasRows]);
@@ -1756,6 +1769,7 @@ export function useChatMotion(
       farFromLatest,
       userScrolled,
       historyVisible,
+      drawWide,
 
       sendSettling,
       thinkingHeld,
@@ -1817,6 +1831,7 @@ export function useChatMotion(
       sendLanding,
       userScrolled,
       historyVisible,
+      drawWide,
       sendSettling,
       thinkingHeld,
       replyUnfolds,

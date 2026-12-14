@@ -1,5 +1,6 @@
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
+import type { LucideIcon } from "lucide-react-native";
 import { createContext, useContext, useEffect, useState } from "react";
 import { type ColorValue, StyleSheet, View, type ViewInstance } from "react-native";
 import Animated, {
@@ -73,6 +74,11 @@ const DOTS_FORM = [OPEN[1] - 200, OPEN[1]] as const;
 export const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
 const READ_STAY_MS = 700;
+// The waiting dot breathes: it grows by this share and back, once in this time.
+const BREATH_MS = 1200;
+const BREATH_GROW = 0.3;
+const ICON = 14;
+const ICON_SWAP_MS = 150;
 const RECEIPT_IN_MS = 450;
 const RECEIPT_DOT = 5;
 // The read mark tucks up under its bubble and sits a little in from the bubble's right edge.
@@ -92,6 +98,8 @@ export type DuetReceipt = {
   dotRef: AnimatedRef<ViewInstance>;
   flown: SharedValue<boolean>;
   read?: boolean;
+  // The agent's own colour for the dot once read; the theme's accent otherwise.
+  color?: string;
 };
 export const DuetReceiptContext = createContext<DuetReceipt | null>(null);
 
@@ -111,7 +119,8 @@ export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
   const isRead = receipt.read === true;
   const read = useSharedValue(0);
   const grey = useThemeColor("muted");
-  const red = useThemeColor("accent");
+  const themeAccent = useThemeColor("accent");
+  const red = receipt.color ?? themeAccent;
   useEffect(() => {
     flown.set(false);
     if (!told) read.set(withDelay(READ_AFTER_MS, withTiming(1, { ...LINEAR, duration: READ_TURN_MS })));
@@ -158,6 +167,7 @@ export function DuetWaitingPill({
   foreground,
   muted,
   accent,
+  icon = null,
   fill,
   pillRef,
 }: {
@@ -167,6 +177,8 @@ export function DuetWaitingPill({
   foreground: ColorValue;
   muted: ColorValue;
   accent: ColorValue;
+  // The line icon of the step the agent is on: it takes the dot's place once the pill is open.
+  icon?: LucideIcon | null;
   fill?: string;
   pillRef: AnimatedRef<ViewInstance>;
 }) {
@@ -188,6 +200,19 @@ export function DuetWaitingPill({
   const intro = useSharedValue(true);
   // Where the pill opens from: the dot at first, the three dots when a later status reopens it.
   const openFrom = useSharedValue<number>(DUET_PILL.height);
+  // The dot breathes while it waits in the pill: 0 to 1 and back.
+  const breath = useSharedValue(0);
+  useEffect(() => {
+    if (reducedMotion) return;
+    breath.set(withRepeat(withTiming(1, { ...EASE, duration: BREATH_MS / 2 }), -1, true));
+  }, [breath, reducedMotion]);
+  // 0 for the dot, 1 for the icon.
+  const iconOn = useSharedValue(0);
+  const Icon = useStickyIcon(icon);
+  useEffect(() => {
+    const on = icon ? 1 : 0;
+    iconOn.set(reducedMotion ? on : withTiming(on, { ...LINEAR, duration: ICON_SWAP_MS }));
+  }, [icon, iconOn, reducedMotion]);
   useEffect(() => {
     const width = LABEL_X + shownWords + PAD_RIGHT;
     labelWidth.set(
@@ -328,15 +353,24 @@ export function DuetWaitingPill({
     const left = flew ? 1 - curveAt(CHAT_CURVE.ease, Math.min(1, clock.get() / FLY_MS)) : 0;
     const grown = flew ? curveAt(CHAT_CURVE.ease, Math.min(1, clock.get() / FLY_GROW_MS)) : 1;
     const away = flight.get();
+    const breathing = flew ? 1 : 1 + BREATH_GROW * breath.get();
     return {
       opacity: intro.get()
         ? (flew ? 1 : stage(t, DOT_IN)) * (1 - stage(t, DOTS_FORM))
-        : stage(t, DOT_IN) * (1 - stage(t, CLOSE)) * reopened.get(),
+        : stage(t, DOT_IN) * (1 - stage(t, CLOSE)) * reopened.get() * (1 - iconOn.get()),
       transform: [
         { translateX: away.x * left },
         { translateY: away.y * left },
-        { scale: RECEIPT_DOT / DOT + (1 - RECEIPT_DOT / DOT) * grown },
+        { scale: (RECEIPT_DOT / DOT + (1 - RECEIPT_DOT / DOT) * grown) * breathing },
       ],
+    };
+  });
+  const iconStyle = useAnimatedStyle(() => {
+    const t = clock.get() - lead.get();
+    const on = intro.get() ? 0 : iconOn.get();
+    return {
+      opacity: stage(t, DOT_IN) * (1 - stage(t, CLOSE)) * reopened.get() * on,
+      transform: [{ scale: 0.6 + 0.4 * on }],
     };
   });
   const words = useAnimatedStyle(() => {
@@ -422,8 +456,33 @@ export function DuetWaitingPill({
           dot,
         ]}
       />
+      {Icon ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: "absolute",
+              left: DOT_X + DOT / 2 - ICON / 2,
+              top: (DUET_PILL.height - ICON) / 2,
+              width: ICON,
+              height: ICON,
+            },
+            iconStyle,
+          ]}
+        >
+          <Icon size={ICON} color={accent} strokeWidth={2} />
+        </Animated.View>
+      ) : null}
     </View>
   );
+}
+
+// The last icon given, kept while the dot comes back over it.
+function useStickyIcon(icon: LucideIcon | null): LucideIcon | null {
+  // A component is a function, so the state holds it behind one.
+  const [kept, setKept] = useState<LucideIcon | null>(() => icon);
+  if (icon && icon !== kept) setKept(() => icon);
+  return icon ?? kept;
 }
 
 // Three grey dots that rise and darken one after another, as the duet's typing pill does.

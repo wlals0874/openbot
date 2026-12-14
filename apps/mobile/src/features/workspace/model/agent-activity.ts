@@ -1,5 +1,10 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
-import type { AgentEvent, TeamRealtimeEvent } from "@openbot/contracts/ipc";
+import {
+  type AgentEvent,
+  type AgentStepActivity,
+  agentStepActivity,
+  type TeamRealtimeEvent,
+} from "@openbot/contracts/ipc";
 
 export type MobileAgentWaitReason = "question" | "approval" | "takeover";
 
@@ -14,6 +19,8 @@ export interface MobileAgentActivity {
   threadId?: string;
   phase: "working" | "responding" | "waiting";
   detail: string | null;
+  // What kind of step the latest progress was, when the agent said.
+  step?: AgentStepActivity;
   reason?: MobileAgentWaitReason;
 }
 
@@ -46,6 +53,7 @@ function sameActivity(left: MobileAgentActivity | undefined, right: MobileAgentA
     left.threadId === right.threadId &&
     left.phase === right.phase &&
     left.detail === right.detail &&
+    left.step === right.step &&
     left.reason === right.reason
   );
 }
@@ -134,6 +142,7 @@ export function reduceAgentActivity(
       phase: responding ? "responding" : "working",
       detail:
         event.type === "turn-progress" ? event.detail : previous?.turnId === event.turnId ? previous.detail : null,
+      ...stepOf(event.type === "turn-progress" ? agentStepActivity(event.activity) : keptStep(previous, event.turnId)),
     });
   }
   if (event.type === "conversation") {
@@ -162,6 +171,7 @@ export function reduceAgentActivity(
       ...(threadId ? { threadId } : {}),
       phase: responding ? "responding" : (kept?.phase ?? "working"),
       detail: kept?.detail ?? null,
+      ...stepOf(kept?.step),
       ...(!responding && kept?.reason ? { reason: kept.reason } : {}),
     });
   }
@@ -223,4 +233,12 @@ function approvalDetail(approval: {
   const command = approval.command?.trim() || null;
   const reason = approval.reason?.trim() || null;
   return approval.permissions ? reason || command : command || reason;
+}
+
+function keptStep(previous: MobileAgentActivity | undefined, turnId: string): AgentStepActivity | undefined {
+  return previous?.turnId === turnId ? previous.step : undefined;
+}
+
+function stepOf(step: AgentStepActivity | null | undefined): { step?: AgentStepActivity } {
+  return step ? { step } : {};
 }

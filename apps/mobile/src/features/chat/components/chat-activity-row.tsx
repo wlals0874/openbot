@@ -1,6 +1,16 @@
+import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
+import type { AgentStepActivity } from "@openbot/contracts/ipc";
 import { useThemeColor } from "heroui-native/hooks";
+import type { LucideIcon } from "lucide-react-native";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
+import FileText from "lucide-react-native/icons/file-text";
+import Globe from "lucide-react-native/icons/globe";
+import ListChecks from "lucide-react-native/icons/list-checks";
+import Pencil from "lucide-react-native/icons/pencil";
+import Search from "lucide-react-native/icons/search";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
+import Users from "lucide-react-native/icons/users";
 import {
   createContext,
   type ReactNode,
@@ -116,6 +126,18 @@ export function replyPillFor(
   return claimPill(pills.entries, speakerId ?? pills.ownKey, claimant, Date.now());
 }
 
+// The duet's line icon for each kind of step; a plain working step keeps the dot.
+const STEP_ICONS: Record<AgentStepActivity, LucideIcon | null> = {
+  searching: Search,
+  browsing: Globe,
+  reading: FileText,
+  running: SquareTerminal,
+  editing: Pencil,
+  delegating: Users,
+  reviewing: ListChecks,
+  working: null,
+};
+
 const PILL = {
   paddingHorizontal: STATUS_PILL.paddingX,
   paddingVertical: STATUS_PILL.paddingY,
@@ -130,6 +152,8 @@ export interface ChatActivitySpec {
   label: string;
   accessibilityLabel: string;
   agent?: Pick<MobileAgent, "id" | "serverId" | "avatarHue" | "avatarSeed" | "avatarColor">;
+  // The kind of step the agent is on, when it said: the duet shows its line icon for the dot.
+  step?: AgentStepActivity;
   mood: AvatarMood;
   online: boolean;
   animateAvatar: boolean;
@@ -166,6 +190,9 @@ export function ChatActivityRow({
   const pills = useContext(ReplyPillsContext);
   const duet = useContext(ChatMotionTuningContext).duetWaiting;
   const accent = useThemeColor("accent");
+  const agentColor = spec.agent
+    ? avatarHeadColor(spec.agent.avatarSeed, spec.agent.avatarHue, spec.agent.avatarColor)
+    : accent;
   const list = useContext(ComposerEdgeContext)?.list;
   const pillRef = useAnimatedRef<ViewInstance>();
   const slots = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.slots : undefined;
@@ -294,7 +321,8 @@ export function ChatActivityRow({
                 room={widest.room}
                 foreground={foreground}
                 muted={muted}
-                accent={accent}
+                accent={agentColor}
+                icon={spec.step ? STEP_ICONS[spec.step] : null}
                 fill={fill}
                 pillRef={pillRef}
               />

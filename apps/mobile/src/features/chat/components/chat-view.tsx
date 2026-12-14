@@ -731,10 +731,21 @@ export function ChatView({
   const receiptDot = useAnimatedRef<ViewInstance>();
   const receiptFlown = useSharedValue(false);
   const readLabel = t("mobile.chat.readReceipt");
+  const readColor =
+    target.kind === "agent" ? avatarHeadColor(target.avatarSeed, target.avatarHue, target.avatarColor) : undefined;
   const receipt = useMemo(
     () =>
-      duet ? { messageId: readId, label: readLabel, dotRef: receiptDot, flown: receiptFlown, read: receiptRead } : null,
-    [duet, readId, readLabel, receiptDot, receiptFlown, receiptRead],
+      duet
+        ? {
+            messageId: readId,
+            label: readLabel,
+            dotRef: receiptDot,
+            flown: receiptFlown,
+            read: receiptRead,
+            color: readColor,
+          }
+        : null,
+    [duet, readId, readLabel, receiptDot, receiptFlown, receiptRead, readColor],
   );
   const motion = useChatMotion(
     chatHeaderHeight(insets.top),

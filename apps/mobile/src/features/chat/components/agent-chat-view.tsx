@@ -45,15 +45,7 @@ import {
   withFailureReasons,
   withQuestionContext,
 } from "../model/chat-messages";
-import {
-  type ChatOpening,
-  chatOpening,
-  chatPlace,
-  chatPlaceKey,
-  lastChatMessageId,
-  placeIsCurrent,
-  placeVerdict,
-} from "../model/chat-scroll-memory";
+import { type ChatOpening, chatPlaceKey, lastChatMessageId, placeIsCurrent } from "../model/chat-scroll-memory";
 import { requestComposerFocus, requestComposerText } from "../model/composer-requests";
 import { messageActionsOpen } from "../model/message-actions-sheet";
 import { useAgentMentionReferences } from "../model/use-agent-mention-references";
@@ -248,21 +240,11 @@ export function MobileChatView({
   const [catchingUp, setCatchingUp] = useState(false);
   const placeKey = chatPlaceKey(agent.serverId, agent.id);
   const lastMessageId = lastChatMessageId(messages);
-  const [focus, setFocus] = useState<ChatOpening | null>(() => {
-    const place = online ? chatPlace(placeKey) : undefined;
-    const now = Date.now();
-    const opening = chatOpening({ focusMessageId, firstUnreadMessageId, place, now, lastMessageId });
-    if (place)
-      diag("chat.placeCheck", {
-        savedAt: place.savedAt,
-        age: now - place.savedAt,
-        sameTail: place.lastMessageId === lastMessageId,
-        verdict: placeVerdict(place, now, lastMessageId),
-        use: opening?.offset !== undefined,
-        by: focusMessageId ? "focus" : firstUnreadMessageId ? "unread" : "place",
-      });
-    return opening;
-  });
+  // A chat always opens at its end. Only a message asked for by a link opens elsewhere; the place it
+  // was left and the first unread message no longer move the opening.
+  const [focus, setFocus] = useState<ChatOpening | null>(() =>
+    focusMessageId ? { messageId: focusMessageId, loaded: false, unread: false } : null,
+  );
   const focusRef = useRef(focus);
   focusRef.current = focus;
   const focusEnded = useRef(false);
@@ -348,13 +330,6 @@ export function MobileChatView({
       setCatchingUp(false);
     };
   }, [fetchHistory]);
-  useEffect(() => {
-    if (!firstUnreadMessageId || focusRef.current || focusEnded.current || conversation) return;
-    const next = { messageId: firstUnreadMessageId, loaded: false, unread: true };
-    focusRef.current = next;
-    setFocus(next);
-    fetchHistory();
-  }, [firstUnreadMessageId, conversation, fetchHistory]);
   const placeOutdated = !placeIsCurrent(focus, lastMessageId);
   useEffect(() => {
     if (!placeOutdated) return;

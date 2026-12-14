@@ -194,7 +194,17 @@ export function ChatLabScreen() {
     () => (duetWaiting ? { messageId: readId, label: LAB_TEXT.read, dotRef: receiptDot, flown: receiptFlown } : null),
     [duetWaiting, readId, receiptDot, receiptFlown],
   );
-  const motion = useChatMotion(chatHeaderHeight(insets.top), keyboardOffset, true, messages.length > 0, lastUserId);
+  const motion = useChatMotion(
+    chatHeaderHeight(insets.top),
+    keyboardOffset,
+    true,
+    messages.length > 0,
+    lastUserId,
+    null,
+    false,
+    false,
+    duetWaiting,
+  );
   const composerCardRef = useAnimatedRef<ViewInstance>();
   const listTopRef = useAnimatedRef<ViewInstance>();
   const listFrame = useMemo(

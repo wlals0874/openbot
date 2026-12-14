@@ -71,6 +71,8 @@ const POP_MS = 350;
 const POP_FROM = 0.5;
 const POP_SHOW_MS = 80;
 const POP_ORIGIN = { left: "0% 100%", right: "100% 100%" } as const;
+// Its climb from the composer keeps step with the duet's list move.
+const POP_RISE = { duration: 400, easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMotion.Never };
 
 // A reply enters the way a sent message does, mirrored: it rises from the composer's top edge on the
 // push curve, fills in, and sharpens from soft on the same clock. Rows of a batch wait their turn.
@@ -142,12 +144,13 @@ export function ComposerEmerge({
       if (rising) {
         squashFrom.set(1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, ONE_LINE / anchor.height));
         lift.set(bloom ? 0 : Math.max(0, card.pageY + REPLY_RISE_FROM - top));
-        if (elapsed.get() >= 0) lift.set(withChatSpring(0, CHAT_SPRING.push));
+        if (elapsed.get() >= 0) lift.set(pop ? withTiming(0, POP_RISE) : withChatSpring(0, CHAT_SPRING.push));
       }
     } else {
       const before = elapsed.get();
       elapsed.set(before + Math.min(timeSincePreviousFrame ?? 16, 17));
-      if (rising && before < 0 && elapsed.get() >= 0) lift.set(withChatSpring(0, CHAT_SPRING.push));
+      if (rising && before < 0 && elapsed.get() >= 0)
+        lift.set(pop ? withTiming(0, POP_RISE) : withChatSpring(0, CHAT_SPRING.push));
     }
     // Move the clip so its bottom sits on the composer's top edge, and never above the row's top.
     const next = Math.min(lift.get(), card.pageY - top - anchor.height);

@@ -4,6 +4,7 @@ import { Keyboard, type LayoutChangeEvent, type NativeScrollEvent, type ScrollVi
 import { useKeyboardHandler } from "react-native-keyboard-controller";
 import {
   cancelAnimation,
+  Easing,
   ReduceMotion,
   scrollTo,
   useAnimatedReaction,
@@ -116,6 +117,9 @@ const LATEST_SWAP_GIVE_UP_MS = 3000;
 // An arrival held for one more look keeps the way to run its frames again.
 type HeldArrival = ArrivalPass & { again: () => void };
 
+// The duet's list move: CSS ease over about 400ms, read from its recording.
+const DUET_MOVE = { duration: 400, easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMotion.Never };
+
 export function useChatMotion(
   header: number,
   keyboardOffset: number,
@@ -125,6 +129,8 @@ export function useChatMotion(
   requiredInputId: string | null = null,
   holdOpening = false,
   catchingUp = false,
+  // The lab duet: the list moves for a send or a reply on the duet's ease curve, over its 400ms.
+  easedMoves = false,
 ) {
   const listRef = useRef<LegendListRef>(null);
   const reducedMotion = useReducedMotion();
@@ -656,20 +662,24 @@ export function useChatMotion(
             insetHold: insetHold.get(),
           }),
         );
+        const settle = (finished?: boolean) => {
+          "worklet";
+          if (!finished || serial.get() !== id) return;
+          activeRequest.set(null);
+          moving.set(false);
+          if (
+            revision.get() === epoch &&
+            !interrupted.get() &&
+            !dragging.get() &&
+            !momentum.get() &&
+            !keyboardMoving.get()
+          )
+            scrollTo(scrollViewRef, 0, target, false);
+        };
         position.set(
-          withChatSpring(target, push ? CHAT_SPRING.push : CHAT_SPRING.follow, reducedMotion, (finished) => {
-            if (!finished || serial.get() !== id) return;
-            activeRequest.set(null);
-            moving.set(false);
-            if (
-              revision.get() === epoch &&
-              !interrupted.get() &&
-              !dragging.get() &&
-              !momentum.get() &&
-              !keyboardMoving.get()
-            )
-              scrollTo(scrollViewRef, 0, target, false);
-          }),
+          easedMoves && !reducedMotion
+            ? withTiming(target, DUET_MOVE, settle)
+            : withChatSpring(target, push ? CHAT_SPRING.push : CHAT_SPRING.follow, reducedMotion, settle),
         );
       });
     },
@@ -693,6 +703,7 @@ export function useChatMotion(
       insetHold,
       reducedMotion,
       scrollViewRef,
+      easedMoves,
     ],
   );
   const moveTo = useCallback(

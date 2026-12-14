@@ -37,23 +37,24 @@ const WAVE_MS = 1000;
 const MEASURE_ROOM = 1000;
 // The duet's outline is barely there: the line, not the fill, at this share of the text colour.
 const OUTLINE_ALPHA = 0.14;
-// Milliseconds, read frame by frame from the duet recording, all on CSS ease. The dot flies for 300ms
-// and grows to full size in its first 130ms; the pill starts opening 233ms after the dot leaves, opens
-// over 350ms, and its words rise 6pt into place over 250ms, brightening over the first 200ms, once it
-// is nearly open. The close to three dots is not in the recording: it keeps the earlier gap after the
-// words and the open's length. Nor is a status replacing another: the old words rise 6pt out as the new
-// ones rise in, on the same 250ms (a proposal).
+// Milliseconds, all on CSS ease. From the duet recording: the dot flies for 300ms and grows to full
+// size in its first 130ms, the pill starts opening 233ms after the dot leaves, and its words rise 6pt
+// into place over 250ms, brightening over the first 200ms, once it is nearly open. The recording opens
+// the pill over 350ms; it opens and closes over 600ms here, slower by request. The close to three dots
+// is not in the recording, nor a status replacing another: the old words rise 6pt out as the new ones
+// rise in, over 250ms, while the pill eases to its new width over 450ms (proposals).
 const FLY_MS = 300;
 const FLY_GROW_MS = 130;
 const DOT_IN = [0, 80] as const;
-const OPEN = [100, 450] as const;
+const OPEN = [100, 700] as const;
 const OPEN_AFTER_FLY_MS = 233;
-const WORDS_IN = [350, 550] as const;
-const WORDS_RISE = [350, 600] as const;
+const WORDS_IN = [550, 750] as const;
+const WORDS_RISE = [550, 800] as const;
 const RISE = 6;
 const SWAP_MS = 250;
-const CLOSE = [820, 1170] as const;
-const DOTS_IN = [1070, 1170] as const;
+const RESIZE_MS = 450;
+const CLOSE = [1170, 1770] as const;
+const DOTS_IN = [1620, 1770] as const;
 const END = CLOSE[1];
 const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
@@ -163,7 +164,9 @@ export function DuetWaitingPill({
   const openFrom = useSharedValue<number>(DUET_PILL.height);
   useEffect(() => {
     const width = LABEL_X + shownWords + PAD_RIGHT;
-    labelWidth.set(labelWidth.get() > 0 && !reducedMotion ? withTiming(width, { ...EASE, duration: SWAP_MS }) : width);
+    labelWidth.set(
+      labelWidth.get() > 0 && !reducedMotion ? withTiming(width, { ...EASE, duration: RESIZE_MS }) : width,
+    );
   }, [shownWords, labelWidth, reducedMotion]);
   const ready = wordsWidth > 0;
   // A new status of the same turn takes the old one's place while its words show; once the pill has

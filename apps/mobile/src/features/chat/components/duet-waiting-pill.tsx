@@ -70,7 +70,7 @@ const CLOSE = [1020, 1470] as const;
 const DOTS_IN = [1320, 1470] as const;
 // In the first pass the landed dot gives way to the three dots as the pill takes their width.
 const DOTS_FORM = [OPEN[1] - 200, OPEN[1]] as const;
-const READ_AFTER_MS = 900;
+export const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
 const RECEIPT_IN_MS = 450;
 const RECEIPT_DOT = 5;
@@ -258,6 +258,8 @@ export function DuetWaitingPill({
       clock.set(WORDS_RISE[1]);
       return;
     }
+    // In the chat the dot waits, unseen, until the read mark under the message has read.
+    if (receipt?.messageId && receipt.read === false) return;
     const from = receipt?.dotRef;
     const flown = receipt?.flown;
     scheduleOnUI(() => {

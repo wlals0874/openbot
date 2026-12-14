@@ -128,7 +128,7 @@ import { localPreviewUri } from "./composer-attachment-tile";
 import { ComposerCardPresence } from "./composer-card-presence";
 import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
-import { DuetReceiptContext } from "./duet-waiting-pill";
+import { DuetReceiptContext, READ_AFTER_MS } from "./duet-waiting-pill";
 import { QUEUE_WAIT_MS, SendGhostLayer, useSendGhost } from "./send-ghost";
 import type { ChatQueueController } from "./use-chat-queue";
 import {
@@ -718,10 +718,16 @@ export function ChatView({
   // The duet, when it is turned on for the chat from the lab.
   const duet = useMotionPreference("duetChat");
   // The duet's read mark under the last sent message, while no reply follows it. It reads once the
-  // agent works on it.
+  // agent works on it, and not before the mark has shown a moment, as in the lab.
   const lastWords = messages.findLast((message) => message.kind === "message");
   const readId = duet && lastWords?.kind === "message" && lastWords.author === "user" ? lastWords.id : null;
-  const receiptRead = Boolean(activity || activeTurnId);
+  const [heldId, setHeldId] = useState<string | null>(null);
+  useEffect(() => {
+    if (readId === null) return;
+    const hold = setTimeout(() => setHeldId(readId), READ_AFTER_MS);
+    return () => clearTimeout(hold);
+  }, [readId]);
+  const receiptRead = heldId === readId && Boolean(activity || activeTurnId);
   const receiptDot = useAnimatedRef<ViewInstance>();
   const receiptFlown = useSharedValue(false);
   const readLabel = t("mobile.chat.readReceipt");

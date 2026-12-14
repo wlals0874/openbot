@@ -98,6 +98,7 @@ import {
 } from "@/features/chat/components/chat-routine-marker";
 import { ChatSubagents } from "@/features/chat/components/chat-subagents";
 import { ChatTurnStepsRow } from "@/features/chat/components/chat-turn-steps-row";
+import { DuetReadReceipt, DuetReceiptContext } from "@/features/chat/components/duet-waiting-pill";
 
 import { CHAT_FOCUS_GAP, CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/components/use-chat-motion";
 import { useFoldScrollAnchor } from "@/features/chat/components/use-fold-scroll-anchor";
@@ -1562,12 +1563,13 @@ const ChatRowBody = memo(function ChatRowBody({
 
 function ChatRow({ item, index }: { item: VisibleMessage; index: number }) {
   const row = useContext(RowContext);
+  const receipt = useContext(DuetReceiptContext);
   if (!row) return null;
   const latest = row.rows[index];
   const message = latest?.id === item.id ? latest : item;
   const arriving = row.arrivals.has(message.id);
   const revealed = row.revealedIds.has(message.id);
-  return (
+  const body = (
     <ChatRowBody
       message={message}
       highlight={message.id === row.highlightedRowId ? row.highlight : null}
@@ -1597,6 +1599,14 @@ function ChatRow({ item, index }: { item: VisibleMessage; index: number }) {
       canAnswer={(message.kind === "question" && row.canSend) || message.id === row.keepWorkingRowId}
       shared={row.shared}
     />
+  );
+  if (receipt?.messageId !== message.id) return body;
+  // The lab's read mark sits under the last sent message, outside its row body so that never remounts.
+  return (
+    <>
+      {body}
+      <DuetReadReceipt receipt={receipt} />
+    </>
   );
 }
 

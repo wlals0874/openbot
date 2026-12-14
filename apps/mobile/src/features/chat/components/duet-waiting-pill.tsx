@@ -1,22 +1,30 @@
 import { Typography } from "heroui-native";
-import { useEffect, useState } from "react";
+import { useThemeColor } from "heroui-native/hooks";
+import { createContext, useContext, useEffect, useState } from "react";
 import { type ColorValue, StyleSheet, View, type ViewInstance } from "react-native";
 import Animated, {
   type AnimatedRef,
   Easing,
+  FadeIn,
+  interpolateColor,
+  measure,
   ReduceMotion,
   type SharedValue,
+  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
+import { scheduleOnUI } from "react-native-worklets";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { CHAT_CURVE, curveAt } from "../model/chat-motion-curves";
 
-// The duet's waiting row, as its recording shows it: a coloured dot, an outlined pill that opens out of
-// it to the right, the status words, then a grey fill that sweeps in from the left while the words go
-// and the pill closes to three dots. Only the chat motion lab shows it (ChatMotionTuning.duetWaiting).
+// The duet's waiting row, as its recording shows it: the dot of the read mark under the last message
+// turns red and flies down into the row, an outlined pill opens out of it to the right, the status
+// words show, then a grey fill sweeps in from the left while the words go and the pill closes to three
+// dots. Only the chat motion lab shows it (ChatMotionTuning.duetWaiting).
 export const DUET_PILL = { height: 44, dotsWidth: 64 } as const;
 
 const DOT = 8;
@@ -26,15 +34,33 @@ const PAD_RIGHT = 16;
 const DOTS_SIZE = 7;
 const WAVE_MS = 1000;
 const MEASURE_ROOM = 1000;
-// Milliseconds from the row's arrival, read from the duet recording.
+// The duet's outline is barely there: the line, not the fill, at this share of the text colour.
+const OUTLINE_ALPHA = 0.14;
+// Milliseconds, read from the duet recording. The dot's flight comes first when there is a read mark
+// to fly from; the rest follows it.
+const FLY_MS = 320;
 const DOT_IN = [0, 80] as const;
 const OPEN = [100, 230] as const;
 const WORDS_IN = [230, 330] as const;
 const CLOSE = [700, 900] as const;
 const DOTS_IN = [800, 900] as const;
 const END = CLOSE[1];
+const READ_AFTER_MS = 900;
+const READ_TURN_MS = 100;
+const RECEIPT_IN_MS = 450;
+const RECEIPT_DOT = 5;
 const LINEAR = { easing: Easing.linear, reduceMotion: ReduceMotion.Never };
 const ROUND = { borderRadius: DUET_PILL.height / 2, borderCurve: "circular" } as const;
+
+// The read mark under the last sent message, which the lab names. Its dot is where the waiting row's
+// dot flies from, once.
+export type DuetReceipt = {
+  messageId: string | null;
+  label: string;
+  dotRef: AnimatedRef<ViewInstance>;
+  flown: SharedValue<boolean>;
+};
+export const DuetReceiptContext = createContext<DuetReceipt | null>(null);
 
 function stage(t: number, span: readonly [number, number]): number {
   "worklet";
@@ -46,8 +72,47 @@ function eased(t: number, span: readonly [number, number]): number {
   return curveAt(CHAT_CURVE.easeOut, stage(t, span));
 }
 
+export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
+  const { flown, dotRef, label } = receipt;
+  const read = useSharedValue(0);
+  const grey = useThemeColor("muted");
+  const red = useThemeColor("accent");
+  useEffect(() => {
+    flown.set(false);
+    read.set(withDelay(READ_AFTER_MS, withTiming(1, { ...LINEAR, duration: READ_TURN_MS })));
+  }, [flown, read]);
+  const dot = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(read.get(), [0, 1], [grey, red]),
+    opacity: flown.get() ? 0 : 1,
+    transform: [{ scale: 1 + 0.4 * read.get() }],
+  }));
+  return (
+    <Animated.View
+      entering={FadeIn.delay(RECEIPT_IN_MS).duration(150)}
+      style={{
+        flexDirection: "row",
+        alignSelf: "flex-end",
+        alignItems: "center",
+        gap: 5,
+        paddingTop: 4,
+        paddingRight: 6,
+      }}
+    >
+      <Animated.View
+        ref={dotRef}
+        collapsable={false}
+        style={[{ width: RECEIPT_DOT, height: RECEIPT_DOT, borderRadius: RECEIPT_DOT / 2 }, dot]}
+      />
+      <Typography.Paragraph type="body-xs" style={{ color: grey }}>
+        {label}
+      </Typography.Paragraph>
+    </Animated.View>
+  );
+}
+
 export function DuetWaitingPill({
   label,
+  room,
   foreground,
   muted,
   accent,
@@ -56,6 +121,8 @@ export function DuetWaitingPill({
   onLayout,
 }: {
   label: string;
+  // The width the row has for the pill. A longer status is cut to one line.
+  room: number;
   foreground: ColorValue;
   muted: ColorValue;
   accent: ColorValue;
@@ -64,34 +131,69 @@ export function DuetWaitingPill({
   onLayout: () => void;
 }) {
   const reducedMotion = useReducedMotion();
+  const receipt = useContext(DuetReceiptContext);
   const [wordsWidth, setWordsWidth] = useState(0);
+  const shownWords = room > 0 ? Math.min(wordsWidth, Math.max(0, room - LABEL_X - PAD_RIGHT)) : wordsWidth;
+  const dotRef = useAnimatedRef<ViewInstance>();
   const clock = useSharedValue(0);
+  const lead = useSharedValue(0);
+  const flight = useSharedValue({ x: 0, y: 0 });
   const labelWidth = useSharedValue(0);
   useEffect(() => {
-    if (wordsWidth <= 0) return;
-    labelWidth.set(LABEL_X + wordsWidth + PAD_RIGHT);
-    if (clock.get() > 0) return;
-    clock.set(reducedMotion ? END : withTiming(END, { ...LINEAR, duration: END }));
-  }, [wordsWidth, reducedMotion, clock, labelWidth]);
+    labelWidth.set(LABEL_X + shownWords + PAD_RIGHT);
+  }, [shownWords, labelWidth]);
+  const ready = wordsWidth > 0;
+  useEffect(() => {
+    if (!ready || clock.get() > 0) return;
+    if (reducedMotion) {
+      clock.set(END);
+      return;
+    }
+    const from = receipt?.dotRef;
+    const flown = receipt?.flown;
+    scheduleOnUI(() => {
+      "worklet";
+      // Fly from the read mark's dot when it is there and hasn't flown yet.
+      const start = from && flown && !flown.get() ? measure(from) : null;
+      const end = start ? measure(dotRef) : null;
+      if (start && end && flown && start.width > 0) {
+        flight.set({
+          x: start.pageX + start.width / 2 - (end.pageX + end.width / 2),
+          y: start.pageY + start.height / 2 - (end.pageY + end.height / 2),
+        });
+        lead.set(FLY_MS);
+        flown.set(true);
+      }
+      const total = lead.get() + END;
+      clock.set(withTiming(total, { ...LINEAR, duration: total }));
+    });
+  }, [ready, reducedMotion, receipt, clock, lead, flight, dotRef]);
   const box = useAnimatedStyle(() => {
-    const t = clock.get();
+    const t = clock.get() - lead.get();
     const open = DUET_PILL.height + (labelWidth.get() - DUET_PILL.height) * eased(t, OPEN);
     return { width: open + (DUET_PILL.dotsWidth - open) * eased(t, CLOSE) };
   });
   const outline = useAnimatedStyle(() => {
-    const t = clock.get();
-    return { opacity: stage(t, OPEN) * (1 - stage(t, CLOSE)) };
+    const t = clock.get() - lead.get();
+    return { opacity: OUTLINE_ALPHA * stage(t, OPEN) * (1 - stage(t, CLOSE)) };
   });
-  const sweep = useAnimatedStyle(() => ({ width: `${eased(clock.get(), CLOSE) * 100}%` }));
+  const sweep = useAnimatedStyle(() => ({ width: `${eased(clock.get() - lead.get(), CLOSE) * 100}%` }));
   const dot = useAnimatedStyle(() => {
-    const t = clock.get();
-    return { opacity: stage(t, DOT_IN) * (1 - stage(t, CLOSE)) };
+    const flying = lead.get();
+    const t = clock.get() - flying;
+    const left = flying > 0 ? 1 - curveAt(CHAT_CURVE.easeOut, Math.min(1, clock.get() / flying)) : 0;
+    const shown = flying > 0 ? 1 : stage(t, DOT_IN);
+    const away = flight.get();
+    return {
+      opacity: shown * (1 - stage(t, CLOSE)),
+      transform: [{ translateX: away.x * left }, { translateY: away.y * left }],
+    };
   });
   const words = useAnimatedStyle(() => {
-    const t = clock.get();
+    const t = clock.get() - lead.get();
     return { opacity: stage(t, WORDS_IN) * (1 - eased(t, CLOSE)) };
   });
-  const dots = useAnimatedStyle(() => ({ opacity: stage(clock.get(), DOTS_IN) }));
+  const dots = useAnimatedStyle(() => ({ opacity: stage(clock.get() - lead.get(), DOTS_IN) }));
   return (
     <View>
       {/* The words' own width, measured where nothing narrows them. */}
@@ -115,25 +217,11 @@ export function DuetWaitingPill({
           className={fill ? undefined : "bg-control/60"}
           style={[{ position: "absolute", left: 0, top: 0, bottom: 0 }, fill ? { backgroundColor: fill } : null, sweep]}
         />
-        <Animated.View className="border border-border" style={[StyleSheet.absoluteFill, ROUND, outline]} />
-        <Animated.View
-          style={[
-            {
-              position: "absolute",
-              left: DOT_X,
-              top: (DUET_PILL.height - DOT) / 2,
-              width: DOT,
-              height: DOT,
-              borderRadius: DOT / 2,
-              backgroundColor: accent,
-            },
-            dot,
-          ]}
-        />
+        <Animated.View style={[StyleSheet.absoluteFill, ROUND, { borderWidth: 1, borderColor: foreground }, outline]} />
         <Animated.View
           style={[{ position: "absolute", left: LABEL_X, top: 0, bottom: 0, justifyContent: "center" }, words]}
         >
-          <Typography.Paragraph type="body-sm" numberOfLines={1} style={{ color: muted, width: wordsWidth }}>
+          <Typography.Paragraph type="body-sm" numberOfLines={1} style={{ color: muted, width: shownWords }}>
             {label}
           </Typography.Paragraph>
         </Animated.View>
@@ -146,6 +234,24 @@ export function DuetWaitingPill({
           <DuetDots color={foreground} animated={!reducedMotion} />
         </Animated.View>
       </Animated.View>
+      {/* Outside the pill, which clips: the dot flies in from the read mark. */}
+      <Animated.View
+        ref={dotRef}
+        collapsable={false}
+        pointerEvents="none"
+        style={[
+          {
+            position: "absolute",
+            left: DOT_X,
+            top: (DUET_PILL.height - DOT) / 2,
+            width: DOT,
+            height: DOT,
+            borderRadius: DOT / 2,
+            backgroundColor: accent,
+          },
+          dot,
+        ]}
+      />
     </View>
   );
 }

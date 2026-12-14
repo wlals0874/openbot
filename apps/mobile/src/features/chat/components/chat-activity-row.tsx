@@ -232,7 +232,11 @@ export function ChatActivityRow({
     };
   }, [entries, leaving, key, token, label, foreground, place]);
   return (
-    <Animated.View entering={reducedMotion ? REDUCED_FADE_IN : ROW_IN} style={ROW_ORIGIN}>
+    <Animated.View
+      // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.
+      entering={reducedMotion ? REDUCED_FADE_IN : duet ? undefined : ROW_IN}
+      style={ROW_ORIGIN}
+    >
       <Pressable
         accessible
         accessibilityLiveRegion="polite"
@@ -281,6 +285,7 @@ export function ChatActivityRow({
             {duet ? (
               <DuetWaitingPill
                 label={spec.label}
+                room={widest.room}
                 foreground={foreground}
                 muted={muted}
                 accent={accent}

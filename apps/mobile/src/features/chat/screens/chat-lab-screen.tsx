@@ -4,7 +4,7 @@ import { useThemeColor } from "heroui-native/hooks";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
 import { KeyboardGestureArea } from "react-native-keyboard-controller";
-import Animated, { useAnimatedRef } from "react-native-reanimated";
+import Animated, { useAnimatedRef, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatComposer } from "@/features/chat/components/chat-composer";
 import { ChatEndPullRing, useChatEndPull } from "@/features/chat/components/chat-end-pull";
@@ -12,6 +12,7 @@ import { ChatHeader } from "@/features/chat/components/chat-header";
 import { ChatLatestButton } from "@/features/chat/components/chat-latest-button";
 import { ChatMessageList } from "@/features/chat/components/chat-message-list";
 import { CHAT_MOTION_DEFAULTS, ChatMotionTuningContext } from "@/features/chat/components/chat-motion-tuning";
+import { DuetReceiptContext } from "@/features/chat/components/duet-waiting-pill";
 import { SendGhostLayer, useSendGhost } from "@/features/chat/components/send-ghost";
 import { useChatMotion } from "@/features/chat/components/use-chat-motion";
 import { latestButtonShown } from "@/features/chat/model/chat-arrival-policy";
@@ -33,7 +34,13 @@ export const LAB_TEXT = {
   title: "채팅 움직임",
   latest: "맨 아래로",
   placeholder: "예시 글을 써 보세요",
+  read: "읽음",
 };
+// An example status longer than the 400 characters the chat keeps of one, to see how the row cuts it.
+const LONG_STATUS = Array.from(
+  { length: 12 },
+  (_, step) => `예시 단계 ${step + 1}: 자리만 채우는 긴 상태 문장이에요, 실제 작업이 아니에요.`,
+).join(" ");
 const ROOM = "chat-lab";
 const NO_MESSAGES: never[] = [];
 const NO_ALIASES: ReadonlyMap<string, string> = new Map();
@@ -157,6 +164,8 @@ export function ChatLabScreen() {
     [widthFirst, quickMorph, duetWaiting, textReveal],
   );
   const [awaitingTurn, setAwaitingTurn] = useState(false);
+  // The waiting row with a status as long as the chat lets one be.
+  const [longStatus, setLongStatus] = useState(false);
   const [draft, setDraft] = useState("");
   const [focusVersion, setFocusVersion] = useState(0);
   const [sendVersion, setSendVersion] = useState(0);
@@ -169,6 +178,13 @@ export function ChatLabScreen() {
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
   const lastUserId = messages.findLast((row) => row.kind === "message" && row.author === "user")?.id ?? null;
+  const receiptDot = useAnimatedRef<ViewInstance>();
+  const receiptFlown = useSharedValue(false);
+  const receipt = useMemo(
+    () =>
+      duetWaiting ? { messageId: lastUserId, label: LAB_TEXT.read, dotRef: receiptDot, flown: receiptFlown } : null,
+    [duetWaiting, lastUserId, receiptDot, receiptFlown],
+  );
   const motion = useChatMotion(chatHeaderHeight(insets.top), keyboardOffset, true, messages.length > 0, lastUserId);
   const composerCardRef = useAnimatedRef<ViewInstance>();
   const listTopRef = useAnimatedRef<ViewInstance>();
@@ -370,164 +386,173 @@ export function ChatLabScreen() {
 
   return (
     <ChatMotionTuningContext value={tuning}>
-      <Animated.View
-        ref={sendGhost.rootRef}
-        collapsable={false}
-        className="flex-1"
-        style={{ backgroundColor: background }}
-      >
-        <KeyboardGestureArea
-          style={{ flex: 1 }}
-          textInputNativeID="chat-composer-input"
-          interpolator="ios"
-          enableSwipeToDismiss
+      <DuetReceiptContext value={receipt}>
+        <Animated.View
+          ref={sendGhost.rootRef}
+          collapsable={false}
+          className="flex-1"
+          style={{ backgroundColor: background }}
         >
-          <ChatHeader
-            target={TARGET}
-            kicker={LAB_TEXT.kicker}
-            title={LAB_TEXT.title}
-            fallbackBackground={fieldBackground}
-            foreground={foreground}
-            liquidGlassAvailable={liquidGlassAvailable}
-            topInset={insets.top}
-            onBack={() => router.back()}
-          />
-          <ChatMessageList
-            bubbleSurface={String(background)}
-            pullGesture={endPull.gesture}
-            pullShift={endPull.shift}
-            agents={NO_AGENTS}
-            target={TARGET}
-            motion={motion}
-            sendGhost={sendGhost.context}
-            composerEdge={composerEdge}
-            sending={false}
-            awaitingTurn={awaitingTurn}
-            keyboardOffset={keyboardOffset}
-            canSend
-            online
-            appActive
-            activeTurnId={null}
-            foreground={foreground}
-            historyState="ready"
-            messages={messages}
-            messageAliases={NO_ALIASES}
-            referenceMessages={NO_MESSAGES}
-            hasOlder={false}
-            olderCursor={null}
-            olderLoading={false}
-            olderError={false}
-            onLoadOlder={() => {}}
-            muted={muted}
-            showStarter={false}
-            topInset={insets.top}
-            onRetryHistory={() => {}}
-          />
-          <View
-            className="absolute inset-x-0 gap-1.5"
-            style={{ top: chatHeaderHeight(insets.top) + 4, zIndex: 12 }}
-            pointerEvents="box-none"
+          <KeyboardGestureArea
+            style={{ flex: 1 }}
+            textInputNativeID="chat-composer-input"
+            interpolator="ios"
+            enableSwipeToDismiss
           >
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
-            >
-              {SCENES.map(({ scene, label }) => chip(label, () => void play(scene)))}
-            </ScrollView>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
-            >
-              {chip(autoReply ? "답 자동: 켬" : "답 자동: 끔", () => setAutoReply((on) => !on), autoReply)}
-              {chip(longReply ? "답 길이: 긴 답" : "답 길이: 짧은 답", () => setLongReply((on) => !on), longReply)}
-              {chip(photo ? "사진 붙음" : "사진 붙이기", () => setPhoto((on) => !on), photo)}
-            </ScrollView>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
-            >
-              {chip(allDuet ? "전부 듀엣: 켬" : "전부 듀엣: 끔", () => setAllDuet(!allDuet), allDuet)}
-              {chip(
-                textReveal ? "답 글자 효과: 켬 (지금)" : "답 글자 효과: 끔",
-                () => setTextReveal((on) => !on),
-                !textReveal,
-              )}
-              {chip(
-                duetWaiting ? "대기·답 모양: 듀엣 (점 알약)" : "대기·답 모양: 지금 (글자 알약)",
-                () => setDuetWaiting((on) => !on),
-                duetWaiting,
-              )}
-              {chip(
-                widthFirst ? "보내기: 폭 먼저 (듀엣)" : "보내기: 지금 방식",
-                () => setWidthFirst((on) => !on),
-                widthFirst,
-              )}
-              {chip(
-                quickMorph ? "답 모핑: 200ms (듀엣)" : "답 모핑: 340ms (지금)",
-                () => setQuickMorph((on) => !on),
-                quickMorph,
-              )}
-              {chip(
-                waitAtOnce ? "대기 줄: 보내자마자 (지금)" : "대기 줄: 상태 신호 때 (듀엣)",
-                () => setWaitAtOnce((on) => !on),
-                waitAtOnce,
-              )}
-            </ScrollView>
-            <Text numberOfLines={2} style={{ color: String(muted), fontSize: 12, paddingHorizontal: insets.left + 14 }}>
-              {note}
-            </Text>
-          </View>
-          <Animated.View
-            style={[{ position: "absolute", left: 0, right: 0, bottom: 0 }, motion.composerStyle]}
-            pointerEvents="box-none"
-            onLayout={motion.onComposerLayout}
-          >
-            <ChatEndPullRing pull={endPull} target={TARGET} />
-            {latestButtonShown(false, motion.atBottom, motion.farFromLatest) && motion.historyVisible ? (
-              <ChatLatestButton
-                accessibilityLabel={LAB_TEXT.latest}
-                color={String(foreground)}
-                fallbackBackground={fieldBackground}
-                liquidGlassAvailable={liquidGlassAvailable}
-                onPress={motion.pinToLatest}
-              />
-            ) : null}
-            <ChatComposer
-              sendRetryVersion={0}
-              replyTarget={null}
-              replyFocusVersion={0}
-              focusVersion={focusVersion}
-              sendVersion={sendVersion}
-              onCancelReply={() => {}}
-              mentionAgents={NO_AGENTS}
-              action={action}
-              actionForeground={actionForeground}
-              agentName={TARGET.name}
-              placeholder={LAB_TEXT.placeholder}
-              bottomInset={insets.bottom}
-              disabled={false}
-              draft={draft}
+            <ChatHeader
+              target={TARGET}
+              kicker={LAB_TEXT.kicker}
+              title={LAB_TEXT.title}
               fallbackBackground={fieldBackground}
               foreground={foreground}
               liquidGlassAvailable={liquidGlassAvailable}
-              muted={muted}
-              raised={raised}
-              onChangeDraft={setDraft}
-              onSend={send}
-              sendGhost={sendGhost}
-              cardRef={composerCardRef}
-              keyboardProgress={motion.keyboardProgress}
+              topInset={insets.top}
+              onBack={() => router.back()}
             />
-          </Animated.View>
-        </KeyboardGestureArea>
-        <SendGhostLayer ghost={sendGhost} />
-      </Animated.View>
+            <ChatMessageList
+              bubbleSurface={String(background)}
+              pullGesture={endPull.gesture}
+              pullShift={endPull.shift}
+              agents={NO_AGENTS}
+              target={TARGET}
+              motion={motion}
+              sendGhost={sendGhost.context}
+              composerEdge={composerEdge}
+              sending={false}
+              awaitingTurn={awaitingTurn}
+              activity={
+                awaitingTurn && longStatus ? { turnId: null, phase: "working", detail: LONG_STATUS } : undefined
+              }
+              keyboardOffset={keyboardOffset}
+              canSend
+              online
+              appActive
+              activeTurnId={null}
+              foreground={foreground}
+              historyState="ready"
+              messages={messages}
+              messageAliases={NO_ALIASES}
+              referenceMessages={NO_MESSAGES}
+              hasOlder={false}
+              olderCursor={null}
+              olderLoading={false}
+              olderError={false}
+              onLoadOlder={() => {}}
+              muted={muted}
+              showStarter={false}
+              topInset={insets.top}
+              onRetryHistory={() => {}}
+            />
+            <View
+              className="absolute inset-x-0 gap-1.5"
+              style={{ top: chatHeaderHeight(insets.top) + 4, zIndex: 12 }}
+              pointerEvents="box-none"
+            >
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
+              >
+                {SCENES.map(({ scene, label }) => chip(label, () => void play(scene)))}
+              </ScrollView>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
+              >
+                {chip(autoReply ? "답 자동: 켬" : "답 자동: 끔", () => setAutoReply((on) => !on), autoReply)}
+                {chip(longReply ? "답 길이: 긴 답" : "답 길이: 짧은 답", () => setLongReply((on) => !on), longReply)}
+                {chip(photo ? "사진 붙음" : "사진 붙이기", () => setPhoto((on) => !on), photo)}
+                {chip(longStatus ? "실행줄: 최대 길이" : "실행줄: 보통", () => setLongStatus((on) => !on), longStatus)}
+              </ScrollView>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                keyboardShouldPersistTaps="always"
+                contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
+              >
+                {chip(allDuet ? "전부 듀엣: 켬" : "전부 듀엣: 끔", () => setAllDuet(!allDuet), allDuet)}
+                {chip(
+                  textReveal ? "답 글자 효과: 켬 (지금)" : "답 글자 효과: 끔",
+                  () => setTextReveal((on) => !on),
+                  !textReveal,
+                )}
+                {chip(
+                  duetWaiting ? "대기·답 모양: 듀엣 (점 알약)" : "대기·답 모양: 지금 (글자 알약)",
+                  () => setDuetWaiting((on) => !on),
+                  duetWaiting,
+                )}
+                {chip(
+                  widthFirst ? "보내기: 폭 먼저 (듀엣)" : "보내기: 지금 방식",
+                  () => setWidthFirst((on) => !on),
+                  widthFirst,
+                )}
+                {chip(
+                  quickMorph ? "답 모핑: 200ms (듀엣)" : "답 모핑: 340ms (지금)",
+                  () => setQuickMorph((on) => !on),
+                  quickMorph,
+                )}
+                {chip(
+                  waitAtOnce ? "대기 줄: 보내자마자 (지금)" : "대기 줄: 상태 신호 때 (듀엣)",
+                  () => setWaitAtOnce((on) => !on),
+                  waitAtOnce,
+                )}
+              </ScrollView>
+              <Text
+                numberOfLines={2}
+                style={{ color: String(muted), fontSize: 12, paddingHorizontal: insets.left + 14 }}
+              >
+                {note}
+              </Text>
+            </View>
+            <Animated.View
+              style={[{ position: "absolute", left: 0, right: 0, bottom: 0 }, motion.composerStyle]}
+              pointerEvents="box-none"
+              onLayout={motion.onComposerLayout}
+            >
+              <ChatEndPullRing pull={endPull} target={TARGET} />
+              {latestButtonShown(false, motion.atBottom, motion.farFromLatest) && motion.historyVisible ? (
+                <ChatLatestButton
+                  accessibilityLabel={LAB_TEXT.latest}
+                  color={String(foreground)}
+                  fallbackBackground={fieldBackground}
+                  liquidGlassAvailable={liquidGlassAvailable}
+                  onPress={motion.pinToLatest}
+                />
+              ) : null}
+              <ChatComposer
+                sendRetryVersion={0}
+                replyTarget={null}
+                replyFocusVersion={0}
+                focusVersion={focusVersion}
+                sendVersion={sendVersion}
+                onCancelReply={() => {}}
+                mentionAgents={NO_AGENTS}
+                action={action}
+                actionForeground={actionForeground}
+                agentName={TARGET.name}
+                placeholder={LAB_TEXT.placeholder}
+                bottomInset={insets.bottom}
+                disabled={false}
+                draft={draft}
+                fallbackBackground={fieldBackground}
+                foreground={foreground}
+                liquidGlassAvailable={liquidGlassAvailable}
+                muted={muted}
+                raised={raised}
+                onChangeDraft={setDraft}
+                onSend={send}
+                sendGhost={sendGhost}
+                cardRef={composerCardRef}
+                keyboardProgress={motion.keyboardProgress}
+              />
+            </Animated.View>
+          </KeyboardGestureArea>
+          <SendGhostLayer ghost={sendGhost} />
+        </Animated.View>
+      </DuetReceiptContext>
     </ChatMotionTuningContext>
   );
 }

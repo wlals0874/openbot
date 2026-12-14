@@ -16,14 +16,16 @@ import MessageCircle from "lucide-react-native/icons/message-circle";
 import MessageCircleX from "lucide-react-native/icons/message-circle-x";
 import Puzzle from "lucide-react-native/icons/puzzle";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import Animated from "react-native-reanimated";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withTiming } from "react-native-reanimated";
+import { useCSSVariable } from "uniwind";
 import type { ChatMessage, ChatNoticeKind, CompactionMarker } from "@/features/chat/model/chat-messages";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { REDUCED_FADE_IN, ROW_IN, ROW_ORIGIN, ROW_SWAP_IN, ROW_SWAP_OUT } from "../model/chat-motion-tokens";
+import { compactionClock, compactionProgress } from "../model/compaction-progress";
 import { ACTIVITY_ICON_SIZE, type ActivityColors, ChatActivityLine, useActivityColors } from "./chat-activity-line";
 import { ChatAgentNotice } from "./chat-agent-notice";
 import { openLinkUrl } from "./chat-markdown";
@@ -134,14 +136,57 @@ function CompactionIcon({ status, colors }: { status: CompactionMarker["status"]
   return <CircleCheck size={ACTIVITY_ICON_SIZE} color={colors.muted} />;
 }
 
+// While compaction runs, its share ticks this often, and the line eases to each new share.
+const COMPACTION_TICK_MS = 250;
+const COMPACTION_LINE = 2;
+
+// Context compaction draws a divider across the chat: what is above it was summarized. While it runs,
+// an accent line grows out from the label to both sides with its estimated share, shown as a percent
+// as in the Mac app; when it is done the line is full and turns quiet, and the label tells how far the
+// context shrank.
 export function CompactionRow({ message, entering = false }: { message: CompactionMarker; entering?: boolean }) {
   const { t, format } = useText();
   const reducedMotion = useReducedMotion();
   const firstStatus = useRef(message.status);
   const changed = message.status !== firstStatus.current;
   const colors = useActivityColors();
+  const border = String(useCSSVariable("--openbot-border"));
   const labels = message.reason === "cacheExpiry" ? CACHE_EXPIRY_COMPACTION_LABELS : COMPACTION_LABELS;
   const label = t(labels[message.status]);
+  const running = message.status === "running";
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), COMPACTION_TICK_MS);
+    return () => clearInterval(timer);
+  }, [running]);
+  const progress =
+    running && message.startedAt !== undefined ? compactionProgress(now - message.startedAt, message.expectedMs) : null;
+  const share = message.status === "completed" ? 1 : message.status === "failed" ? 0 : (progress?.share ?? 0);
+  const fill = useSharedValue(share);
+  useEffect(() => {
+    fill.set(
+      reducedMotion ? share : withTiming(share, { duration: COMPACTION_TICK_MS * 2, easing: Easing.out(Easing.cubic) }),
+    );
+  }, [share, reducedMotion, fill]);
+  const lit = useSharedValue(running ? 1 : 0);
+  useEffect(() => {
+    // Done or failed: the accent line goes quiet a moment after it fills.
+    lit.set(
+      running || reducedMotion
+        ? running
+          ? 1
+          : 0
+        : withDelay(COMPACTION_TICK_MS * 2, withTiming(0, { duration: 400 })),
+    );
+  }, [running, reducedMotion, lit]);
+  const grown = useAnimatedStyle(() => ({ width: `${fill.get() * 100}%`, opacity: lit.get() }));
+  const percent = progress
+    ? progress.slowSeconds !== null
+      ? compactionClock(progress.slowSeconds)
+      : format.percent(progress.share, { maximumFractionDigits: 0, roundingMode: "floor" })
+    : null;
   const meta =
     message.status === "failed"
       ? t("mobile.chat.compaction.continues")
@@ -151,34 +196,63 @@ export function CompactionRow({ message, entering = false }: { message: Compacti
             after: format.compact(message.tokens.after),
           })
         : null;
+  const line = (side: "left" | "right") => (
+    <View style={{ flex: 1, height: COMPACTION_LINE, borderRadius: 1, backgroundColor: border, overflow: "hidden" }}>
+      <Animated.View
+        style={[
+          { position: "absolute", top: 0, bottom: 0, backgroundColor: colors.running },
+          side === "left" ? { right: 0 } : { left: 0 },
+          grown,
+        ]}
+      />
+    </View>
+  );
   return (
     <Animated.View
       entering={entering ? (reducedMotion ? REDUCED_FADE_IN : ROW_IN) : undefined}
       accessible
       accessibilityLabel={[label, meta].filter(Boolean).join(", ")}
-      className="max-w-full self-start px-1 py-1"
+      className="w-full flex-row items-center gap-3 px-1 py-2"
       style={ROW_ORIGIN}
     >
+      {line("left")}
       <Animated.View
         key={message.status}
         entering={changed ? ROW_SWAP_IN : undefined}
         exiting={ROW_SWAP_OUT}
-        className="max-w-full flex-row items-start gap-1.5"
+        className="shrink items-center"
+        style={{ maxWidth: "72%" }}
       >
-        <View style={{ marginTop: 2 }}>
+        <View className="flex-row items-center gap-1.5">
           <CompactionIcon status={message.status} colors={colors} />
-        </View>
-        <Typography.Paragraph
-          type="body-xs"
-          className="shrink"
-          style={{ color: colors.muted, fontVariant: ["tabular-nums"] }}
-        >
-          {label}
-          {meta ? (
-            <Typography.Paragraph type="body-xs" style={{ color: colors.dim }}>{` · ${meta}`}</Typography.Paragraph>
+          <Typography.Paragraph
+            type="body-xs"
+            className="shrink"
+            numberOfLines={2}
+            style={{ color: colors.muted, textAlign: "center" }}
+          >
+            {label}
+          </Typography.Paragraph>
+          {percent ? (
+            <Typography.Paragraph
+              type="body-xs"
+              weight="semibold"
+              style={{ color: colors.running, fontVariant: ["tabular-nums"] }}
+            >
+              {percent}
+            </Typography.Paragraph>
           ) : null}
-        </Typography.Paragraph>
+        </View>
+        {meta ? (
+          <Typography.Paragraph
+            type="body-xs"
+            style={{ color: colors.dim, textAlign: "center", fontVariant: ["tabular-nums"] }}
+          >
+            {meta}
+          </Typography.Paragraph>
+        ) : null}
       </Animated.View>
+      {line("right")}
     </Animated.View>
   );
 }

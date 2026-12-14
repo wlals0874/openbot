@@ -115,6 +115,8 @@ export type ChatMessage =
       status: ContextCompactionState["status"];
       reason?: ContextCompactionState["reason"];
       tokens?: { before: number; after: number };
+      startedAt?: number;
+      expectedMs?: number;
     }
   | { id: string; kind: "no-answer"; text: string }
   | { id: string; kind: "plan-stopped"; text: string }
@@ -1402,6 +1404,8 @@ function compactionMarker(compaction: ContextCompactionState): CompactionMarker 
     id: `compaction:${compaction.id}`,
     kind: "compaction",
     status: compaction.status,
+    startedAt: compaction.startedAt,
+    ...(compaction.expectedMs !== undefined ? { expectedMs: compaction.expectedMs } : {}),
     ...(compaction.reason ? { reason: compaction.reason } : {}),
     ...(beforeTokens !== undefined && afterTokens !== undefined
       ? { tokens: { before: beforeTokens, after: afterTokens } }

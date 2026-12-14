@@ -28,6 +28,9 @@ import { scheduleOnRN } from "react-native-worklets";
 import { useFontScale } from "@/shared/lib/font-scale";
 import { CHAT_SPRING, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
 import {
+  duetLabelOpacity,
+  duetShape,
+  duetWordsOpacity,
   type MorphShift,
   type MorphSize,
   type MorphStart,
@@ -45,6 +48,7 @@ import { closePillSlot, pillRectFor } from "../model/reply-pill";
 import { type ReplyPill, ReplyPillsContext } from "./chat-activity-row";
 import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ComposerEdgeContext } from "./composer-emerge";
+import { DUET_PILL, DuetDots } from "./duet-waiting-pill";
 import { placeInList } from "./list-frame";
 
 // Give up on a bubble or a pill that can't be placed after this many frames.
@@ -84,7 +88,7 @@ export function useReplyMorph(
   const [pill] = useState(() => (offered && !offered.taken ? offered : null));
   const [trails] = useState(trailing);
   const slots = useContext(ReplyPillsContext)?.slots;
-  const morphMs = useContext(ChatMotionTuningContext).replyMorphMs;
+  const { replyMorphMs: morphMs, duetWaiting: duet } = useContext(ChatMotionTuningContext);
   const list = useContext(ComposerEdgeContext)?.list;
   const rootRef = useAnimatedRef<ViewInstance>();
   const key = pill?.key;
@@ -199,7 +203,10 @@ export function useReplyMorph(
         borderWidth: 0,
       };
     }
-    const shape = morphShape(from, shown ?? now ?? from, p, STATUS_PILL.radius, radius);
+    const size = shown ?? now ?? from;
+    const shape = duet
+      ? duetShape(from, size, p, radius, radius)
+      : morphShape(from, size, p, STATUS_PILL.radius, radius);
     return {
       opacity: 1,
       transform: [{ scale: 1 }],
@@ -208,11 +215,12 @@ export function useReplyMorph(
       right: shape.right + trail.right,
       bottom: shape.bottom + trail.bottom,
       borderRadius: shape.radius,
-      borderWidth: 1 - morphGrowth(p),
+      borderWidth: duet ? 0 : 1 - morphGrowth(p),
     };
   });
   const status = useAnimatedStyle(() => {
     const from = start.get();
+    if (duet) return { opacity: from ? duetLabelOpacity(progress.get()) : 0 };
     return {
       opacity: from ? morphLabelOpacity(progress.get()) : 0,
       width: from ? Math.max(0, from.pillWidth - 2 * (STATUS_PILL.paddingX + 1)) : 0,
@@ -225,15 +233,24 @@ export function useReplyMorph(
         accessible={false}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={[{ position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY }, status]}
+        style={[
+          duet
+            ? { position: "absolute", left: 0, top: 0, width: DUET_PILL.dotsWidth, height: DUET_PILL.height }
+            : { position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY },
+          status,
+        ]}
       >
-        <Typography.Paragraph type="body-sm" numberOfLines={LABEL_LINES} style={{ color: pill.color }}>
-          {pill.label}
-        </Typography.Paragraph>
+        {duet ? (
+          <DuetDots color={pill.color} />
+        ) : (
+          <Typography.Paragraph type="body-sm" numberOfLines={LABEL_LINES} style={{ color: pill.color }}>
+            {pill.label}
+          </Typography.Paragraph>
+        )}
       </Animated.View>
     ) : null;
   const active = pill !== null || trails;
-  const words = { progress, start, box, shownWidth, shownHeight, radius, clips: active };
+  const words = { progress, start, box, shownWidth, shownHeight, radius, clips: active, duet };
   return { active, morphing: active && morphing, rootRef, surface, words, label };
 }
 
@@ -251,7 +268,7 @@ export function ReplyMorphWords({
   // The bubble's padding. The layers have the bubble's own size, so its words are padded in here.
   className?: string;
 }>) {
-  const { progress, start, box, shownWidth, shownHeight, radius, clips } = morph;
+  const { progress, start, box, shownWidth, shownHeight, radius, clips, duet } = morph;
   const scale = PixelRatio.get();
   const firstLine = FIRST_LINE_PADDING + FIRST_LINE_TEXT * useFontScale();
   const clip = useDerivedValue<Clip>(() => {
@@ -260,7 +277,8 @@ export function ReplyMorphWords({
     const shown = shownSize(shownWidth.get(), shownHeight.get());
     const now = shown ?? kept ?? from ?? NO_SIZE;
     const trail = morphTrail(kept, shown);
-    const shape = morphWordsClip(from, now, progress.get(), STATUS_PILL.radius, radius, scale, trail);
+    // The duet's words show only in the full bubble, so they need no clip but the trail's.
+    const shape = morphWordsClip(duet ? null : from, now, progress.get(), STATUS_PILL.radius, radius, scale, trail);
     return { radius: shape.radius, shifts: morphClipShifts(shape) };
   });
   const shown = useAnimatedStyle(() => {
@@ -268,7 +286,8 @@ export function ReplyMorphWords({
     const shift = clip.get().shifts[4];
     const now = shownSize(shownWidth.get(), shownHeight.get()) ?? box.get() ?? from ?? NO_SIZE;
     return {
-      opacity: morphWordsOpacity(from, now, progress.get(), firstLine),
+      opacity:
+        duet && from ? duetWordsOpacity(progress.get()) : morphWordsOpacity(from, now, progress.get(), firstLine),
       transform: [{ translateX: shift?.x ?? 0 }, { translateY: shift?.y ?? 0 }],
     };
   });

@@ -8,8 +8,15 @@ export type ChatMotionTuning = {
   ghostWidthOmega: number | null;
   // How long a reply takes to grow out of its waiting row.
   replyMorphMs: number;
+  // The duet's waiting row and reply: a dot that opens into a status pill, then a grey pill of three
+  // dots that widens into the reply before its words show. Off: the row and morph the chat has now.
+  duetWaiting: boolean;
 };
 
-export const CHAT_MOTION_DEFAULTS: ChatMotionTuning = { ghostWidthOmega: null, replyMorphMs: CHAT_MOTION.replyMorph };
+export const CHAT_MOTION_DEFAULTS: ChatMotionTuning = {
+  ghostWidthOmega: null,
+  replyMorphMs: CHAT_MOTION.replyMorph,
+  duetWaiting: false,
+};
 
 export const ChatMotionTuningContext = createContext<ChatMotionTuning>(CHAT_MOTION_DEFAULTS);

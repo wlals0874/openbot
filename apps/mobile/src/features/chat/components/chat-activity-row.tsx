@@ -1,4 +1,5 @@
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
+import { useThemeColor } from "heroui-native/hooks";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
 import {
   createContext,
@@ -52,7 +53,9 @@ import {
   retirePill,
   storePillRect,
 } from "../model/reply-pill";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ComposerEdgeContext } from "./composer-emerge";
+import { DuetWaitingPill } from "./duet-waiting-pill";
 import { placeInList } from "./list-frame";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 
@@ -156,6 +159,8 @@ export function ChatActivityRow({
   const sameTask = !turnId || !widest.turnId || turnId === widest.turnId;
   if (turnId && turnId !== widest.turnId) setWidest({ turnId, room: widest.room, width: sameTask ? widest.width : 0 });
   const pills = useContext(ReplyPillsContext);
+  const duet = useContext(ChatMotionTuningContext).duetWaiting;
+  const accent = useThemeColor("accent");
   const list = useContext(ComposerEdgeContext)?.list;
   const pillRef = useAnimatedRef<ViewInstance>();
   const slots = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.slots : undefined;
@@ -251,7 +256,7 @@ export function ChatActivityRow({
             transitionTimingFunction: PRESS_EASING,
           }}
         >
-          {spec.agent ? (
+          {spec.agent && !duet ? (
             <BloubAvatarPreview
               agentId={spec.agent.id}
               serverId={spec.agent.serverId}
@@ -273,30 +278,42 @@ export function ChatActivityRow({
               );
             }}
           >
-            <Animated.View
-              ref={pillRef}
-              collapsable={false}
-              className={`max-w-full border border-border ${fill ? "" : "bg-control/60"}`}
-              style={[PILL, { minWidth: sameTask ? widest.width : 0 }, fill ? { backgroundColor: fill } : null]}
-              onLayout={(event) => {
-                const measured = event.nativeEvent.layout.width;
-                setWidest((kept) => {
-                  const width = pillMinWidth(kept.width, measured);
-                  return width === kept.width ? kept : { ...kept, width };
-                });
-                place();
-              }}
-            >
-              <LabelSwap label={spec.label} animated={!reducedMotion}>
-                <ThinkingTextGradient
-                  text={spec.label}
-                  numberOfLines={LABEL_LINES}
-                  foreground={foreground}
-                  muted={muted}
-                  enabled={spec.shimmer}
-                />
-              </LabelSwap>
-            </Animated.View>
+            {duet ? (
+              <DuetWaitingPill
+                label={spec.label}
+                foreground={foreground}
+                muted={muted}
+                accent={accent}
+                fill={fill}
+                pillRef={pillRef}
+                onLayout={place}
+              />
+            ) : (
+              <Animated.View
+                ref={pillRef}
+                collapsable={false}
+                className={`max-w-full border border-border ${fill ? "" : "bg-control/60"}`}
+                style={[PILL, { minWidth: sameTask ? widest.width : 0 }, fill ? { backgroundColor: fill } : null]}
+                onLayout={(event) => {
+                  const measured = event.nativeEvent.layout.width;
+                  setWidest((kept) => {
+                    const width = pillMinWidth(kept.width, measured);
+                    return width === kept.width ? kept : { ...kept, width };
+                  });
+                  place();
+                }}
+              >
+                <LabelSwap label={spec.label} animated={!reducedMotion}>
+                  <ThinkingTextGradient
+                    text={spec.label}
+                    numberOfLines={LABEL_LINES}
+                    foreground={foreground}
+                    muted={muted}
+                    enabled={spec.shimmer}
+                  />
+                </LabelSwap>
+              </Animated.View>
+            )}
           </View>
           {onPress ? <ChevronRight size={16} color={muted} style={MIRROR_IN_RTL} /> : null}
         </Animated.View>

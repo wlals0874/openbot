@@ -188,7 +188,7 @@ export function ChatActivityRow({
   const { t } = useText();
   const reducedMotion = useReducedMotion();
   const [pressed, setPressed] = useState(false);
-  const { onPress, key, turnId, leaving = false } = spec;
+  const { key, turnId, leaving = false } = spec;
   const label = usePacedStatus(spec.label, !reducedMotion);
   // The surface only widens while its task runs, so a shorter label doesn't pull its edge back and
   // forth. Another task, or another room for the row, starts over.
@@ -215,6 +215,8 @@ export function ChatActivityRow({
   const [released, setReleased] = useState(false);
   if (!released && !quiet && !leaving) setReleased(true);
   const held = duet && !released && (quiet || leaving);
+  // The duet's pill is itself what opens the task, so it shows no chevron; unseen, it opens nothing.
+  const onPress = held ? undefined : spec.onPress;
   const list = useContext(ComposerEdgeContext)?.list;
   const pillRef = useAnimatedRef<ViewInstance>();
   const slots = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.slots : undefined;
@@ -376,7 +378,7 @@ export function ChatActivityRow({
               </Animated.View>
             )}
           </View>
-          {onPress ? <ChevronRight size={16} color={muted} style={MIRROR_IN_RTL} /> : null}
+          {onPress && !duet ? <ChevronRight size={16} color={muted} style={MIRROR_IN_RTL} /> : null}
         </Animated.View>
       </Pressable>
     </Animated.View>

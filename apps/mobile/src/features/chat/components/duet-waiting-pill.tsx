@@ -39,14 +39,19 @@ const MEASURE_ROOM = 1000;
 const OUTLINE_ALPHA = 0.14;
 // Milliseconds, read frame by frame from the duet recording, all on CSS ease. The dot flies for 300ms
 // and grows to full size in its first 130ms; the pill starts opening 233ms after the dot leaves, opens
-// over 350ms, and its words fade in once it is nearly open. The close to three dots is not in the
-// recording: it keeps the earlier gap after the words and the open's length.
+// over 350ms, and its words rise 6pt into place over 250ms, brightening over the first 200ms, once it
+// is nearly open. The close to three dots is not in the recording: it keeps the earlier gap after the
+// words and the open's length. Nor is a status replacing another: the old words rise 6pt out as the new
+// ones rise in, on the same 250ms (a proposal).
 const FLY_MS = 300;
 const FLY_GROW_MS = 130;
 const DOT_IN = [0, 80] as const;
 const OPEN = [100, 450] as const;
 const OPEN_AFTER_FLY_MS = 233;
-const WORDS_IN = [350, 450] as const;
+const WORDS_IN = [350, 550] as const;
+const WORDS_RISE = [350, 600] as const;
+const RISE = 6;
+const SWAP_MS = 250;
 const CLOSE = [820, 1170] as const;
 const DOTS_IN = [1070, 1170] as const;
 const END = CLOSE[1];
@@ -58,6 +63,8 @@ const RECEIPT_DOT = 5;
 const RECEIPT_LIFT = 10;
 const RECEIPT_INSET = 16;
 const LINEAR = { easing: Easing.linear, reduceMotion: ReduceMotion.Never };
+const EASE = { easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMotion.Never };
+const WORDS_PLACE = { position: "absolute", left: LABEL_X, top: 0, bottom: 0, justifyContent: "center" } as const;
 const ROUND = { borderRadius: DUET_PILL.height / 2, borderCurve: "circular" } as const;
 
 // The read mark under the last sent message, which the lab names. Its dot is where the waiting row's
@@ -150,26 +157,43 @@ export function DuetWaitingPill({
   const flight = useSharedValue({ x: 0, y: 0 });
   const flying = useSharedValue(false);
   const labelWidth = useSharedValue(0);
+  // A status replaced while its words show: 0 to 1 as the old words leave and the new ones come.
+  const swap = useSharedValue(1);
   // Where the pill opens from: the dot at first, the three dots when a later status reopens it.
   const openFrom = useSharedValue<number>(DUET_PILL.height);
   useEffect(() => {
-    labelWidth.set(LABEL_X + shownWords + PAD_RIGHT);
-  }, [shownWords, labelWidth]);
+    const width = LABEL_X + shownWords + PAD_RIGHT;
+    labelWidth.set(labelWidth.get() > 0 && !reducedMotion ? withTiming(width, { ...EASE, duration: SWAP_MS }) : width);
+  }, [shownWords, labelWidth, reducedMotion]);
   const ready = wordsWidth > 0;
-  // A new status of the same turn reopens the pill from its three dots, shows the words, and closes it.
-  const [shownLabel, setShownLabel] = useState("");
+  // A new status of the same turn takes the old one's place while its words show; once the pill has
+  // closed, it reopens the pill from its three dots, shows the words, and closes it.
+  const [shown, setShown] = useState({ label: "", words: 0 });
+  const [leaving, setLeaving] = useState({ label: "", words: 0 });
   const measuredLabel = measured.label;
   useEffect(() => {
-    if (!ready || measuredLabel !== label || measuredLabel === shownLabel) return;
-    setShownLabel(measuredLabel);
-    if (!shownLabel || reducedMotion) return;
+    if (!ready || measuredLabel !== label || measuredLabel === shown.label) return;
+    setShown({ label: measuredLabel, words: shownWords });
+    if (!shown.label || reducedMotion) return;
+    const t = clock.get() - lead.get();
+    if (t >= WORDS_IN[0] && t < CLOSE[0]) {
+      setLeaving(shown);
+      scheduleOnUI(() => {
+        "worklet";
+        swap.set(0);
+        swap.set(withTiming(1, { ...LINEAR, duration: SWAP_MS }));
+        clock.set(lead.get() + WORDS_RISE[1]);
+        clock.set(withTiming(lead.get() + END, { ...LINEAR, duration: END - WORDS_RISE[1] }));
+      });
+      return;
+    }
     scheduleOnUI(() => {
       "worklet";
       openFrom.set(DUET_PILL.dotsWidth);
       clock.set(lead.get() + OPEN[0]);
       clock.set(withTiming(lead.get() + END, { ...LINEAR, duration: END - OPEN[0] }));
     });
-  }, [ready, measuredLabel, label, shownLabel, reducedMotion, clock, lead, openFrom]);
+  }, [ready, measuredLabel, label, shown, shownWords, reducedMotion, clock, lead, openFrom, swap]);
   useEffect(() => {
     if (!ready || clock.get() > 0) return;
     if (reducedMotion) {
@@ -224,7 +248,15 @@ export function DuetWaitingPill({
   });
   const words = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
-    return { opacity: stage(t, WORDS_IN) * (1 - eased(t, CLOSE)) };
+    const coming = curveAt(CHAT_CURVE.ease, swap.get());
+    return {
+      opacity: eased(t, WORDS_IN) * coming * (1 - eased(t, CLOSE)),
+      transform: [{ translateY: RISE * (1 - eased(t, WORDS_RISE)) + RISE * (1 - coming) }],
+    };
+  });
+  const left = useAnimatedStyle(() => {
+    const going = curveAt(CHAT_CURVE.ease, swap.get());
+    return { opacity: 1 - going, transform: [{ translateY: -RISE * going }] };
   });
   const dots = useAnimatedStyle(() => ({ opacity: stage(clock.get() - lead.get(), DOTS_IN) }));
   return (
@@ -251,11 +283,20 @@ export function DuetWaitingPill({
           style={[{ position: "absolute", left: 0, top: 0, bottom: 0 }, fill ? { backgroundColor: fill } : null, sweep]}
         />
         <Animated.View style={[StyleSheet.absoluteFill, ROUND, { borderWidth: 1, borderColor: foreground }, outline]} />
-        <Animated.View
-          style={[{ position: "absolute", left: LABEL_X, top: 0, bottom: 0, justifyContent: "center" }, words]}
-        >
-          <Typography.Paragraph type="body-sm" numberOfLines={1} style={{ color: muted, width: shownWords }}>
-            {label}
+        {leaving.label ? (
+          <Animated.View style={[WORDS_PLACE, left]}>
+            <Typography.Paragraph type="body-sm" numberOfLines={1} style={{ color: muted, width: leaving.words }}>
+              {leaving.label}
+            </Typography.Paragraph>
+          </Animated.View>
+        ) : null}
+        <Animated.View style={[WORDS_PLACE, words]}>
+          <Typography.Paragraph
+            type="body-sm"
+            numberOfLines={1}
+            style={{ color: muted, width: shown.label ? shown.words : shownWords }}
+          >
+            {shown.label || label}
           </Typography.Paragraph>
         </Animated.View>
         <Animated.View

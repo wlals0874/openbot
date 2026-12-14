@@ -58,6 +58,7 @@ import { ComposerEdgeContext } from "./composer-emerge";
 import { DuetWaitingPill } from "./duet-waiting-pill";
 import { placeInList } from "./list-frame";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
+import { usePacedStatus } from "./use-paced-status";
 
 const LABEL_LINES = 2;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
@@ -152,7 +153,8 @@ export function ChatActivityRow({
   const { t } = useText();
   const reducedMotion = useReducedMotion();
   const [pressed, setPressed] = useState(false);
-  const { onPress, key, turnId, label, leaving = false } = spec;
+  const { onPress, key, turnId, leaving = false } = spec;
+  const label = usePacedStatus(spec.label, !reducedMotion);
   // The surface only widens while its task runs, so a shorter label doesn't pull its edge back and
   // forth. Another task, or another room for the row, starts over.
   const [widest, setWidest] = useState({ turnId, room: 0, width: 0 });
@@ -284,7 +286,7 @@ export function ChatActivityRow({
           >
             {duet ? (
               <DuetWaitingPill
-                label={spec.label}
+                label={label}
                 room={widest.room}
                 foreground={foreground}
                 muted={muted}
@@ -308,9 +310,9 @@ export function ChatActivityRow({
                   place();
                 }}
               >
-                <LabelSwap label={spec.label} animated={!reducedMotion}>
+                <LabelSwap label={label} animated={!reducedMotion}>
                   <ThinkingTextGradient
-                    text={spec.label}
+                    text={label}
                     numberOfLines={LABEL_LINES}
                     foreground={foreground}
                     muted={muted}

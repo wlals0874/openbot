@@ -63,7 +63,7 @@ import { listReleases, touchInterrupt, touchRedraws } from "../model/chat-touch-
 import { tapResume } from "../model/send-ghost-policy";
 
 export const CHAT_ROW_GAP = 10;
-const FOCUS_GAP = 12;
+export const CHAT_FOCUS_GAP = 12;
 const FOCUS_PLACE_ATTEMPTS = 6;
 const FOCUS_PLACE_TOLERANCE = 1;
 
@@ -866,14 +866,14 @@ export function useChatMotion(
   const readingStop = useCallback(
     (end: number, ids: readonly string[] = readGuard.current, allowance = 0) => {
       const read = readingFirsts(ids);
-      return read ? arrivalStop(end, read.firsts, header, FOCUS_GAP, read.scroll, allowance) : null;
+      return read ? arrivalStop(end, read.firsts, header, CHAT_FOCUS_GAP, read.scroll, allowance) : null;
     },
     [header, readingFirsts],
   );
   const readingOverflow = useCallback(
     (end: number, ids: readonly string[]) => {
       const read = readingFirsts(ids);
-      const over = read ? arrivalOverflow(end, read.firsts, header, FOCUS_GAP, read.scroll) : null;
+      const over = read ? arrivalOverflow(end, read.firsts, header, CHAT_FOCUS_GAP, read.scroll) : null;
       return over && Number.isFinite(over.overflow) ? Math.round(over.overflow) : null;
     },
     [header, readingFirsts],
@@ -1404,7 +1404,7 @@ export function useChatMotion(
     cancelSend();
   }, [interrupt, leaveLatest, reveal, cancelSend, dragging, momentum, moving, scrollOffset]);
   const openAt = useCallback(
-    async (rowId: string, unread = false, place?: number): Promise<boolean> => {
+    async (rowId: string, unread = false, place?: number, startedThere = false): Promise<boolean> => {
       // A finger that rests on the list doesn't keep the row from its place. Only a drag does.
       if (dragging.get() || momentum.get()) return false;
       interrupt();
@@ -1418,10 +1418,28 @@ export function useChatMotion(
       else leaveLatest();
       const epoch = queue.generation();
       placing.current = epoch;
-      let viewOffset = place ?? header + FOCUS_GAP;
+      let viewOffset = place ?? header + CHAT_FOCUS_GAP;
       let shown: number | null = null;
+      // A list that started at the row has placed it already. Its place is read once and the row is
+      // moved only when a remembered place differs.
+      let byList = false;
+      if (startedThere) {
+        const list = listRef.current;
+        const state = list?.getState();
+        const at = state?.indexByKey(rowId);
+        if (list && state && at !== undefined && state.sizeAtIndex(at) !== undefined) {
+          const anchor = list.anchorVisibleContent({ key: rowId, hold: false });
+          const seen = anchor ? -anchor.offset : state.positionAtIndex(at) + header - state.scroll;
+          if (seen >= 0 && seen < state.scrollLength) {
+            if (place === undefined || Math.abs(seen - place) <= FOCUS_PLACE_TOLERANCE) {
+              shown = seen;
+              byList = true;
+            } else viewOffset += place - seen;
+          }
+        }
+      }
       try {
-        for (let attempt = 0; attempt < FOCUS_PLACE_ATTEMPTS; attempt += 1) {
+        for (let attempt = 0; !byList && attempt < FOCUS_PLACE_ATTEMPTS; attempt += 1) {
           const list = listRef.current;
           if (!list || queue.generation() !== epoch) break;
           const index = list.getState().indexByKey(rowId);
@@ -1471,6 +1489,7 @@ export function useChatMotion(
         unread,
         place: place === undefined ? null : Math.round(place),
         landed: shown === null ? null : Math.round(shown),
+        byList,
         toEnd: Math.round(endOffset() - (listRef.current?.getState().scroll ?? 0)),
       });
       reveal();

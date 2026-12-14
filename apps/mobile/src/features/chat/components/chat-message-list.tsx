@@ -99,7 +99,7 @@ import {
 import { ChatSubagents } from "@/features/chat/components/chat-subagents";
 import { ChatTurnStepsRow } from "@/features/chat/components/chat-turn-steps-row";
 
-import { CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/components/use-chat-motion";
+import { CHAT_FOCUS_GAP, CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/components/use-chat-motion";
 import { useFoldScrollAnchor } from "@/features/chat/components/use-fold-scroll-anchor";
 import {
   ArrivalEntrancesContext,
@@ -2121,6 +2121,23 @@ export const ChatMessageList = memo(function ChatMessageList({
   }, [conversationKey, motion.resetRoom]);
   useFoldScrollAnchor(motion.listRef, motion.getRevision);
   const focusId = historyState === "ready" && focusIndex >= 0 ? (rows[focusIndex]?.id ?? null) : null;
+  const header = chatHeaderHeight(topInset);
+  // An opening held for a row the list already has starts the list at that row, at the place the
+  // row is shown from, instead of at the end. The list reads it when it mounts, and again for new
+  // data, so it is offered only for the data it was chosen in.
+  const [opening] = useState(() =>
+    !motion.startsAtEnd && focusId !== null
+      ? {
+          rowId: focusId,
+          dataKey: `${conversationKey}:${motion.latestGeneration}`,
+          index: {
+            index: focusIndex,
+            viewOffset: (focusUnread ? null : focusOffset) ?? header + CHAT_FOCUS_GAP,
+            viewPosition: 0,
+          },
+        }
+      : null,
+  );
   const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced, focusOffset, focusId, conversationKey });
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const [highlightShown] = useState(() => new Set<string>());
@@ -2134,19 +2151,29 @@ export const ChatMessageList = memo(function ChatMessageList({
     setPlacedFocus(focusId);
     const offset = focusUnread ? null : focusHandlers.current.focusOffset;
     const placed = focusHandlers.current.onFocusPlaced;
-    void focusHandlers.current.openAt(focusId, focusUnread, offset ?? undefined).then((completed) => {
-      if (focusHandlers.current.focusId !== focusId || focusHandlers.current.conversationKey !== conversationKey)
-        return;
-      if (completed && !focusUnread && offset === null) setHighlightedRowId(focusId);
-      placed?.();
-    });
-  }, [conversationKey, focusId, focusUnread, motion.listPlaced, motion.userScrolled, placedFocus, focusHandlers]);
+    void focusHandlers.current
+      .openAt(focusId, focusUnread, offset ?? undefined, opening?.rowId === focusId)
+      .then((completed) => {
+        if (focusHandlers.current.focusId !== focusId || focusHandlers.current.conversationKey !== conversationKey)
+          return;
+        if (completed && !focusUnread && offset === null) setHighlightedRowId(focusId);
+        placed?.();
+      });
+  }, [
+    conversationKey,
+    focusId,
+    focusUnread,
+    motion.listPlaced,
+    motion.userScrolled,
+    placedFocus,
+    focusHandlers,
+    opening,
+  ]);
   const unreadRowMissing = focusUnread && Boolean(focusMessageId) && historyState === "ready" && focusIndex < 0;
   const shownWithoutUnread = focusUnread && !online && !focusId && motion.historyVisible && placedFocus === null;
   useEffect(() => {
     if (unreadRowMissing || shownWithoutUnread) focusHandlers.current.onFocusPlaced?.();
   }, [unreadRowMissing, shownWithoutUnread, focusHandlers]);
-  const header = chatHeaderHeight(topInset);
   const screen = useWindowDimensions();
   const sharedValues = useMemo(
     () => ({ scrollOffset: motion.scrollOffset, isAtEnd: motion.atEnd }),
@@ -3031,6 +3058,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         experimental_adaptiveRender={ADAPTIVE_RENDER}
         experimental_hideItemsUntilMeasured
         initialScrollAtEnd={listStartsAtEnd}
+        initialScrollIndex={!listStartsAtEnd && opening?.dataKey === dataKey ? opening.index : undefined}
         refScrollView={motion.scrollViewRef}
         decelerationRate="normal"
         maintainVisibleContentPosition={keepPosition}
@@ -3074,6 +3102,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       estimatedListSize,
       drawDistance,
       listStartsAtEnd,
+      opening,
       motion.scrollViewRef,
       libraryEnd,
       sharedValues,

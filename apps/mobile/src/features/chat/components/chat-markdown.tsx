@@ -19,7 +19,7 @@ import FileText from "lucide-react-native/icons/file-text";
 import Globe from "lucide-react-native/icons/globe";
 import Sparkles from "lucide-react-native/icons/sparkles";
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import {
   type ColorValue,
   Platform,
@@ -76,6 +76,7 @@ import { ChatCodeBlock } from "./chat-code-block";
 import { ChatCodePreview } from "./chat-code-preview";
 import { useOpenMessageFile } from "./chat-file-actions";
 import { ChatMath } from "./chat-math";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { useOpenTaggedTab } from "./chat-tag-actions";
 import { CHAT_CODE_STYLES, CHAT_HEADING_RAMP, CHAT_TEXT_STYLES, type ChatTextType } from "./chat-text-styles";
 import { copyToClipboard } from "./use-copy-message";
@@ -1236,7 +1237,9 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   linkFavicons?: boolean;
   remoteContent?: boolean;
 }) {
-  const textReveal = useMotionPreference("textReveal") && REPLY_TEXT_REVEAL;
+  const motionPreference = useMotionPreference("textReveal");
+  const tuning = useContext(ChatMotionTuningContext);
+  const textReveal = motionPreference && REPLY_TEXT_REVEAL && tuning.textReveal;
   const fontScale = useFontScale();
   const { t, format } = useText();
   const tokens = useMemo(

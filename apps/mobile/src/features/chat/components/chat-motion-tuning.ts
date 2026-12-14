@@ -11,12 +11,15 @@ export type ChatMotionTuning = {
   // The duet's waiting row and reply: a dot that opens into a status pill, then a grey pill of three
   // dots that widens into the reply before its words show. Off: the row and morph the chat has now.
   duetWaiting: boolean;
+  // A reply's words fade in one by one as they stream. Off: each word is simply there.
+  textReveal: boolean;
 };
 
 export const CHAT_MOTION_DEFAULTS: ChatMotionTuning = {
   ghostWidthOmega: null,
   replyMorphMs: CHAT_MOTION.replyMorph,
   duetWaiting: false,
+  textReveal: true,
 };
 
 export const ChatMotionTuningContext = createContext<ChatMotionTuning>(CHAT_MOTION_DEFAULTS);

@@ -136,20 +136,25 @@ export function ChatLabScreen() {
   // The waiting row comes with the turn's status, as in the duet, or at once as the chat has it now.
   const [waitAtOnce, setWaitAtOnce] = useState(false);
   const [duetWaiting, setDuetWaiting] = useState(false);
-  const allDuet = widthFirst && quickMorph && !waitAtOnce && duetWaiting;
+  // The duet shows a reply's words line by line, never word by word.
+  const [textReveal, setTextReveal] = useState(true);
+
+  const allDuet = widthFirst && quickMorph && !waitAtOnce && duetWaiting && !textReveal;
   const setAllDuet = (on: boolean) => {
     setWidthFirst(on);
     setQuickMorph(on);
     setWaitAtOnce(!on);
     setDuetWaiting(on);
+    setTextReveal(!on);
   };
   const tuning = useMemo(
     () => ({
       ghostWidthOmega: widthFirst ? DUET_WIDTH_OMEGA : CHAT_MOTION_DEFAULTS.ghostWidthOmega,
       replyMorphMs: quickMorph ? DUET_REPLY_MORPH_MS : CHAT_MOTION_DEFAULTS.replyMorphMs,
       duetWaiting,
+      textReveal,
     }),
-    [widthFirst, quickMorph, duetWaiting],
+    [widthFirst, quickMorph, duetWaiting, textReveal],
   );
   const [awaitingTurn, setAwaitingTurn] = useState(false);
   const [draft, setDraft] = useState("");
@@ -448,6 +453,11 @@ export function ChatLabScreen() {
               contentContainerStyle={{ gap: 6, paddingHorizontal: insets.left + 12 }}
             >
               {chip(allDuet ? "전부 듀엣: 켬" : "전부 듀엣: 끔", () => setAllDuet(!allDuet), allDuet)}
+              {chip(
+                textReveal ? "답 글자 효과: 켬 (지금)" : "답 글자 효과: 끔",
+                () => setTextReveal((on) => !on),
+                !textReveal,
+              )}
               {chip(
                 duetWaiting ? "대기·답 모양: 듀엣 (점 알약)" : "대기·답 모양: 지금 (글자 알약)",
                 () => setDuetWaiting((on) => !on),

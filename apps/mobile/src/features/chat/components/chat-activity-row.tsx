@@ -65,7 +65,13 @@ import {
 } from "../model/reply-pill";
 import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ComposerEdgeContext } from "./composer-emerge";
-import { DUET_PILL_LOOK, DuetWaitingPill } from "./duet-waiting-pill";
+import {
+  DUET_PILL_LOOK,
+  DUET_QUIET_LABEL,
+  DUET_QUIET_LOOK,
+  DuetReceiptContext,
+  DuetWaitingPill,
+} from "./duet-waiting-pill";
 import { placeInList } from "./list-frame";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 import { usePacedStatus } from "./use-paced-status";
@@ -154,6 +160,8 @@ export interface ChatActivitySpec {
   agent?: Pick<MobileAgent, "id" | "serverId" | "avatarHue" | "avatarSeed" | "avatarColor">;
   // The kind of step the agent is on, when it said: the duet shows its line icon for the dot.
   step?: AgentStepActivity;
+  // The agent waits for the person: a question, an approval or a browser step.
+  waiting?: boolean;
   mood: AvatarMood;
   online: boolean;
   animateAvatar: boolean;
@@ -193,6 +201,20 @@ export function ChatActivityRow({
   const agentColor = spec.agent
     ? avatarHeadColor(spec.agent.avatarSeed, spec.agent.avatarHue, spec.agent.avatarColor)
     : accent;
+  // The chat's duet answers a turn without tools from the read mark: the dot stays there, and the
+  // reply grows out of a "…" in the pill's place. A tool step lets the pill fly in and open as before.
+  const receipt = useContext(DuetReceiptContext);
+  const [toolTurn, setToolTurn] = useState<string | null>(null);
+  if (spec.step && toolTurn !== (turnId ?? "")) setToolTurn(turnId ?? "");
+  const usedTools = Boolean(spec.step) || toolTurn === (turnId ?? "");
+  const [onMark, setOnMark] = useState(false);
+  const markNow = onMark || (duet && receipt?.read !== undefined && Boolean(receipt.messageId));
+  if (markNow && !onMark) setOnMark(true);
+  // A wait for the person (a question, an approval) shows its pill.
+  const quiet = duet && markNow && !usedTools && !spec.waiting;
+  const [released, setReleased] = useState(false);
+  if (!released && !quiet && !leaving) setReleased(true);
+  const held = duet && !released && (quiet || leaving);
   const list = useContext(ComposerEdgeContext)?.list;
   const pillRef = useAnimatedRef<ViewInstance>();
   const slots = REPLY_SURFACE_MORPH && !reducedMotion ? pills?.slots : undefined;
@@ -251,9 +273,9 @@ export function ChatActivityRow({
     const pill = offerPill(entries, {
       key,
       token,
-      label,
+      label: held ? DUET_QUIET_LABEL : label,
       color: duet ? muted : foreground,
-      look: duet ? DUET_PILL_LOOK : undefined,
+      look: held ? DUET_QUIET_LOOK : duet ? DUET_PILL_LOOK : undefined,
       taken: false,
       claimant: null,
       until: null,
@@ -263,7 +285,7 @@ export function ChatActivityRow({
       retirePill(pill, Date.now(), PILL_KEEP_MS);
       setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, token, label, foreground, muted, duet, place]);
+  }, [entries, leaving, key, token, label, foreground, muted, duet, held, place]);
   return (
     <Animated.View
       // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.
@@ -323,6 +345,7 @@ export function ChatActivityRow({
                 muted={muted}
                 accent={agentColor}
                 icon={spec.step ? STEP_ICONS[spec.step] : null}
+                hold={held}
                 fill={fill}
                 pillRef={pillRef}
               />

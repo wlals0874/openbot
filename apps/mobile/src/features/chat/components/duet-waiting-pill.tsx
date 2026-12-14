@@ -35,6 +35,16 @@ const LABEL_X = DOT_X + DOT + 10;
 const PAD_RIGHT = 16;
 // What a reply that grows out of this pill starts from: its round ends, its words past the dot, no
 // outline once it is open.
+// A held pill never opened: its reply grows out of a round "…" where the pill would have been.
+export const DUET_QUIET_LOOK = {
+  radius: DUET_PILL.height / 2,
+  labelX: 14,
+  labelRight: 14,
+  height: DUET_PILL.height,
+  outlined: false,
+};
+export const DUET_QUIET_LABEL = "…";
+
 export const DUET_PILL_LOOK = {
   radius: DUET_PILL.height / 2,
   labelX: LABEL_X,
@@ -168,6 +178,7 @@ export function DuetWaitingPill({
   muted,
   accent,
   icon = null,
+  hold = false,
   fill,
   pillRef,
 }: {
@@ -179,6 +190,8 @@ export function DuetWaitingPill({
   accent: ColorValue;
   // The line icon of the step the agent is on: it takes the dot's place once the pill is open.
   icon?: LucideIcon | null;
+  // The dot stays on the read mark and the pill unseen: the agent answers without tools so far.
+  hold?: boolean;
   fill?: string;
   pillRef: AnimatedRef<ViewInstance>;
 }) {
@@ -285,7 +298,7 @@ export function DuetWaitingPill({
       return;
     }
     // In the chat the dot waits, unseen, until the read mark under the message has read.
-    if (receipt?.messageId && receipt.read === false) return;
+    if (hold || (receipt?.messageId && receipt.read === false)) return;
     const from = receipt?.dotRef;
     const flown = receipt?.flown;
     const fly = () =>
@@ -328,7 +341,7 @@ export function DuetWaitingPill({
     // The read mark shows as read a moment before its dot leaves.
     const stay = setTimeout(fly, READ_STAY_MS);
     return () => clearTimeout(stay);
-  }, [ready, reducedMotion, receipt, clock, lead, flight, flying, dotRef, intro, openFrom, reopened]);
+  }, [ready, hold, reducedMotion, receipt, clock, lead, flight, flying, dotRef, intro, openFrom, reopened]);
   const box = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
     if (intro.get()) return { width: DUET_PILL.height + (DUET_PILL.dotsWidth - DUET_PILL.height) * eased(t, OPEN) };

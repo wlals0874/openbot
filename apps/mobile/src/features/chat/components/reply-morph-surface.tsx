@@ -88,6 +88,9 @@ export function useReplyMorph(
   const list = useContext(ComposerEdgeContext)?.list;
   const rootRef = useAnimatedRef<ViewInstance>();
   const key = pill?.key;
+  const look = pill?.look;
+  const pillRadius = look?.radius ?? STATUS_PILL.radius;
+  const outline = look ? (look.outlined ? 1 : 0) : 1;
   const token = pill?.token;
   const progress = useSharedValue(pill ? 0 : 1);
   const start = useSharedValue<Start | null>(null);
@@ -200,7 +203,7 @@ export function useReplyMorph(
       };
     }
     const size = shown ?? now ?? from;
-    const shape = morphShape(from, size, p, STATUS_PILL.radius, radius);
+    const shape = morphShape(from, size, p, pillRadius, radius);
     return {
       opacity: 1,
       transform: [{ scale: 1 }],
@@ -209,14 +212,16 @@ export function useReplyMorph(
       right: shape.right + trail.right,
       bottom: shape.bottom + trail.bottom,
       borderRadius: shape.radius,
-      borderWidth: 1 - morphGrowth(p),
+      borderWidth: outline * (1 - morphGrowth(p)),
     };
   });
   const status = useAnimatedStyle(() => {
     const from = start.get();
     return {
       opacity: from ? morphLabelOpacity(progress.get()) : 0,
-      width: from ? Math.max(0, from.pillWidth - 2 * (STATUS_PILL.paddingX + 1)) : 0,
+      width: from
+        ? Math.max(0, from.pillWidth - (look ? look.labelX + look.labelRight : 2 * (STATUS_PILL.paddingX + 1)))
+        : 0,
     };
   });
   const label =
@@ -226,15 +231,20 @@ export function useReplyMorph(
         accessible={false}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants"
-        style={[{ position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY }, status]}
+        style={[
+          look
+            ? { position: "absolute", left: look.labelX, top: 0, height: look.height, justifyContent: "center" }
+            : { position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY },
+          status,
+        ]}
       >
-        <Typography.Paragraph type="body-sm" numberOfLines={LABEL_LINES} style={{ color: pill.color }}>
+        <Typography.Paragraph type="body-sm" numberOfLines={look ? 1 : LABEL_LINES} style={{ color: pill.color }}>
           {pill.label}
         </Typography.Paragraph>
       </Animated.View>
     ) : null;
   const active = pill !== null || trails;
-  const words = { progress, start, box, shownWidth, shownHeight, radius, clips: active };
+  const words = { progress, start, box, shownWidth, shownHeight, radius, pillRadius, clips: active };
   return { active, morphing: active && morphing, rootRef, surface, words, label };
 }
 
@@ -252,7 +262,7 @@ export function ReplyMorphWords({
   // The bubble's padding. The layers have the bubble's own size, so its words are padded in here.
   className?: string;
 }>) {
-  const { progress, start, box, shownWidth, shownHeight, radius, clips } = morph;
+  const { progress, start, box, shownWidth, shownHeight, radius, pillRadius, clips } = morph;
   const scale = PixelRatio.get();
   const firstLine = FIRST_LINE_PADDING + FIRST_LINE_TEXT * useFontScale();
   const clip = useDerivedValue<Clip>(() => {
@@ -261,7 +271,7 @@ export function ReplyMorphWords({
     const shown = shownSize(shownWidth.get(), shownHeight.get());
     const now = shown ?? kept ?? from ?? NO_SIZE;
     const trail = morphTrail(kept, shown);
-    const shape = morphWordsClip(from, now, progress.get(), STATUS_PILL.radius, radius, scale, trail);
+    const shape = morphWordsClip(from, now, progress.get(), pillRadius, radius, scale, trail);
     return { radius: shape.radius, shifts: morphClipShifts(shape) };
   });
   const shown = useAnimatedStyle(() => {

@@ -55,7 +55,7 @@ import {
 } from "../model/reply-pill";
 import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ComposerEdgeContext } from "./composer-emerge";
-import { DuetWaitingPill } from "./duet-waiting-pill";
+import { DUET_PILL_LOOK, DuetWaitingPill } from "./duet-waiting-pill";
 import { placeInList } from "./list-frame";
 import { ThinkingTextGradient } from "./thinking-text-gradient";
 import { usePacedStatus } from "./use-paced-status";
@@ -72,7 +72,10 @@ const LABEL_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduc
 // (ChatBubble): the words and their colour are read on the JS side, the place on the UI runtime,
 // across the page and down the list's content. Both are named by the chat, the speaker and the task
 // the row stood for (reply-pill), so neither is ever read as another task's.
-export type ReplyPill = PillOffer & { label: string; color: ColorValue };
+export type ReplyPill = PillOffer & { label: string; color: ColorValue; look?: PillLook };
+// How a surface other than the status pill is drawn, so its reply grows out of what was on screen:
+// its corner, where its words sit across its height, and whether it has an outline.
+export type PillLook = { radius: number; labelX: number; labelRight: number; height: number; outlined: boolean };
 export type ReplyPills = {
   entries: Map<string, ReplyPill>;
   slots: SharedValue<PillSlots>;
@@ -222,7 +225,8 @@ export function ChatActivityRow({
       key,
       token,
       label,
-      color: foreground,
+      color: duet ? muted : foreground,
+      look: duet ? DUET_PILL_LOOK : undefined,
       taken: false,
       claimant: null,
       until: null,
@@ -232,7 +236,7 @@ export function ChatActivityRow({
       retirePill(pill, Date.now(), PILL_KEEP_MS);
       setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, token, label, foreground, place]);
+  }, [entries, leaving, key, token, label, foreground, muted, duet, place]);
   return (
     <Animated.View
       // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.

@@ -773,12 +773,13 @@ const MessageRow = memo(function MessageRow({
   // Decided once, on the frame the reply unfolds: with its own waiting row's surface still there, the
   // bubble grows out of it. Otherwise the reply enters as it always did.
   const pills = useContext(ReplyPillsContext);
-  // The lab duet: a reply pops out of its tail corner where the waiting row stood, and grows from none.
+  // The lab duet: a reply grows out of its waiting row's pill, as in the chat. A bubble with no pill to
+  // grow from pops out of its tail corner instead.
   const duet = useContext(ChatMotionTuningContext).duetWaiting;
   const pillRef = useRef<ReplyPill | null | undefined>(undefined);
   if (pillRef.current === undefined && rises)
     pillRef.current =
-      tookOver.current && !reducedMotion && !duet && message.kind === "message"
+      tookOver.current && !reducedMotion && message.kind === "message"
         ? replyPillFor(pills, message.speaker?.id, message.id)
         : null;
   const pill = pillRef.current ?? null;
@@ -1249,7 +1250,7 @@ const MessageRow = memo(function MessageRow({
       rise
       bloom={tookOver.current}
       morph={pill !== null}
-      pop={duet ? (message.author === "agent" ? "left" : "right") : undefined}
+      pop={duet && pill === null ? (message.author === "agent" ? "left" : "right") : undefined}
       delay={entrance ? delay : 0}
     >
       {rendered}

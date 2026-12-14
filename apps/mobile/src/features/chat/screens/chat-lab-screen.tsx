@@ -245,9 +245,10 @@ export function ChatLabScreen() {
       for (let step = 1; step < steps; step++) later(waitAt + step * STEP_EVERY_MS, () => setStatusStep(step));
       later(steps ? waitAt + steps * STEP_EVERY_MS : REPLY_AT_MS, () => {
         setAwaitingTurn(false);
+        // The duet's reply comes whole, in one go; the chat's streams in a few words at a time.
         let shown = 0;
         const tick = () => {
-          shown = Math.min(words.length, shown + WORDS_PER_TICK);
+          shown = duetWaiting ? words.length : Math.min(words.length, shown + WORDS_PER_TICK);
           const streaming = shown < words.length;
           const row: ChatMessage = {
             id,
@@ -267,7 +268,7 @@ export function ChatLabScreen() {
         tick();
       });
     },
-    [later, waitAtOnce, longStatus],
+    [later, waitAtOnce, longStatus, duetWaiting],
   );
 
   const send = (value: string) => {

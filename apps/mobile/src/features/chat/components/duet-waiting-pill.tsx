@@ -6,6 +6,7 @@ import Animated, {
   type AnimatedRef,
   Easing,
   FadeIn,
+  FadeOut,
   interpolateColor,
   measure,
   ReduceMotion,
@@ -49,6 +50,9 @@ const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
 const RECEIPT_IN_MS = 450;
 const RECEIPT_DOT = 5;
+// The read mark tucks up under its bubble and sits a little in from the bubble's right edge.
+const RECEIPT_LIFT = 10;
+const RECEIPT_INSET = 16;
 const LINEAR = { easing: Easing.linear, reduceMotion: ReduceMotion.Never };
 const ROUND = { borderRadius: DUET_PILL.height / 2, borderCurve: "circular" } as const;
 
@@ -89,13 +93,14 @@ export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
   return (
     <Animated.View
       entering={FadeIn.delay(RECEIPT_IN_MS).duration(150)}
+      exiting={FadeOut.duration(150)}
       style={{
         flexDirection: "row",
         alignSelf: "flex-end",
         alignItems: "center",
         gap: 5,
-        paddingTop: 4,
-        paddingRight: 6,
+        marginTop: -RECEIPT_LIFT,
+        paddingRight: RECEIPT_INSET,
       }}
     >
       <Animated.View
@@ -132,17 +137,34 @@ export function DuetWaitingPill({
 }) {
   const reducedMotion = useReducedMotion();
   const receipt = useContext(DuetReceiptContext);
-  const [wordsWidth, setWordsWidth] = useState(0);
+  const [measured, setMeasured] = useState({ label: "", width: 0 });
+  const wordsWidth = measured.width;
   const shownWords = room > 0 ? Math.min(wordsWidth, Math.max(0, room - LABEL_X - PAD_RIGHT)) : wordsWidth;
   const dotRef = useAnimatedRef<ViewInstance>();
   const clock = useSharedValue(0);
   const lead = useSharedValue(0);
   const flight = useSharedValue({ x: 0, y: 0 });
   const labelWidth = useSharedValue(0);
+  // Where the pill opens from: the dot at first, the three dots when a later status reopens it.
+  const openFrom = useSharedValue<number>(DUET_PILL.height);
   useEffect(() => {
     labelWidth.set(LABEL_X + shownWords + PAD_RIGHT);
   }, [shownWords, labelWidth]);
   const ready = wordsWidth > 0;
+  // A new status of the same turn reopens the pill from its three dots, shows the words, and closes it.
+  const [shownLabel, setShownLabel] = useState("");
+  const measuredLabel = measured.label;
+  useEffect(() => {
+    if (!ready || measuredLabel !== label || measuredLabel === shownLabel) return;
+    setShownLabel(measuredLabel);
+    if (!shownLabel || reducedMotion) return;
+    scheduleOnUI(() => {
+      "worklet";
+      openFrom.set(DUET_PILL.dotsWidth);
+      clock.set(lead.get() + OPEN[0]);
+      clock.set(withTiming(lead.get() + END, { ...LINEAR, duration: END - OPEN[0] }));
+    });
+  }, [ready, measuredLabel, label, shownLabel, reducedMotion, clock, lead, openFrom]);
   useEffect(() => {
     if (!ready || clock.get() > 0) return;
     if (reducedMotion) {
@@ -170,7 +192,8 @@ export function DuetWaitingPill({
   }, [ready, reducedMotion, receipt, clock, lead, flight, dotRef]);
   const box = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
-    const open = DUET_PILL.height + (labelWidth.get() - DUET_PILL.height) * eased(t, OPEN);
+    const start = openFrom.get();
+    const open = start + (labelWidth.get() - start) * eased(t, OPEN);
     return { width: open + (DUET_PILL.dotsWidth - open) * eased(t, CLOSE) };
   });
   const outline = useAnimatedStyle(() => {
@@ -200,7 +223,7 @@ export function DuetWaitingPill({
       <View pointerEvents="none" style={{ position: "absolute", opacity: 0, left: 0, top: 0, width: MEASURE_ROOM }}>
         <View
           style={{ alignSelf: "flex-start" }}
-          onLayout={(event) => setWordsWidth(Math.ceil(event.nativeEvent.layout.width))}
+          onLayout={(event) => setMeasured({ label, width: Math.ceil(event.nativeEvent.layout.width) })}
         >
           <Typography.Paragraph type="body-sm" numberOfLines={1}>
             {label}

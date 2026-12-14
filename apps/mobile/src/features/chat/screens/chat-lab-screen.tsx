@@ -36,11 +36,16 @@ export const LAB_TEXT = {
   placeholder: "예시 글을 써 보세요",
   read: "읽음",
 };
-// An example status longer than the 400 characters the chat keeps of one, to see how the row cuts it.
-const LONG_STATUS = Array.from(
-  { length: 12 },
-  (_, step) => `예시 단계 ${step + 1}: 자리만 채우는 긴 상태 문장이에요, 실제 작업이 아니에요.`,
-).join(" ");
+// Example statuses of a long turn, one after another, the last longer than the 400 characters the
+// chat keeps of one, to see how the row moves between them and cuts the longest.
+const LONG_STEPS = [
+  "예시 단계 1: 파일 목록을 읽는 중이에요",
+  "예시 단계 2: 자리만 채우는 조금 더 긴 상태 문장이에요, 실제 작업이 아니에요",
+  "예시 단계 3: 짧게",
+  "예시 단계 4: 한 줄을 훌쩍 넘길 만큼 긴 예시 상태예요. 화면 폭보다 길면 어떻게 잘리는지 보려고 넣었어요",
+  Array.from({ length: 12 }, (_, part) => `예시 단계 5-${part + 1}: 자리만 채우는 긴 상태 문장이에요.`).join(" "),
+];
+const STEP_EVERY_MS = 1800;
 const ROOM = "chat-lab";
 const NO_MESSAGES: never[] = [];
 const NO_ALIASES: ReadonlyMap<string, string> = new Map();
@@ -166,6 +171,7 @@ export function ChatLabScreen() {
   const [awaitingTurn, setAwaitingTurn] = useState(false);
   // The waiting row with a status as long as the chat lets one be.
   const [longStatus, setLongStatus] = useState(false);
+  const [statusStep, setStatusStep] = useState(0);
   const [draft, setDraft] = useState("");
   const [focusVersion, setFocusVersion] = useState(0);
   const [sendVersion, setSendVersion] = useState(0);
@@ -178,12 +184,14 @@ export function ChatLabScreen() {
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
   const lastUserId = messages.findLast((row) => row.kind === "message" && row.author === "user")?.id ?? null;
+  // The read mark stays under the last sent message until a reply comes.
+  const lastWords = messages.findLast((row) => row.kind === "message");
+  const readId = lastWords?.kind === "message" && lastWords.author === "user" ? lastWords.id : null;
   const receiptDot = useAnimatedRef<ViewInstance>();
   const receiptFlown = useSharedValue(false);
   const receipt = useMemo(
-    () =>
-      duetWaiting ? { messageId: lastUserId, label: LAB_TEXT.read, dotRef: receiptDot, flown: receiptFlown } : null,
-    [duetWaiting, lastUserId, receiptDot, receiptFlown],
+    () => (duetWaiting ? { messageId: readId, label: LAB_TEXT.read, dotRef: receiptDot, flown: receiptFlown } : null),
+    [duetWaiting, readId, receiptDot, receiptFlown],
   );
   const motion = useChatMotion(chatHeaderHeight(insets.top), keyboardOffset, true, messages.length > 0, lastUserId);
   const composerCardRef = useAnimatedRef<ViewInstance>();
@@ -227,9 +235,14 @@ export function ChatLabScreen() {
     (long: boolean) => {
       const words = (long ? TEXT.long : TEXT.short).split(" ");
       const id = `lab-reply-${serial.current++}`;
+      const waitAt = waitAtOnce ? 0 : WAITING_AT_MS;
+      setStatusStep(0);
       if (waitAtOnce) setAwaitingTurn(true);
       else later(WAITING_AT_MS, () => setAwaitingTurn(true));
-      later(REPLY_AT_MS, () => {
+      // A long turn walks through its steps before the reply comes.
+      const steps = longStatus ? LONG_STEPS.length : 0;
+      for (let step = 1; step < steps; step++) later(waitAt + step * STEP_EVERY_MS, () => setStatusStep(step));
+      later(steps ? waitAt + steps * STEP_EVERY_MS : REPLY_AT_MS, () => {
         setAwaitingTurn(false);
         let shown = 0;
         const tick = () => {
@@ -253,7 +266,7 @@ export function ChatLabScreen() {
         tick();
       });
     },
-    [later, waitAtOnce],
+    [later, waitAtOnce, longStatus],
   );
 
   const send = (value: string) => {
@@ -421,7 +434,9 @@ export function ChatLabScreen() {
               sending={false}
               awaitingTurn={awaitingTurn}
               activity={
-                awaitingTurn && longStatus ? { turnId: null, phase: "working", detail: LONG_STATUS } : undefined
+                awaitingTurn && longStatus
+                  ? { turnId: null, phase: "working", detail: LONG_STEPS[statusStep] ?? null }
+                  : undefined
               }
               keyboardOffset={keyboardOffset}
               canSend
@@ -465,7 +480,11 @@ export function ChatLabScreen() {
                 {chip(autoReply ? "답 자동: 켬" : "답 자동: 끔", () => setAutoReply((on) => !on), autoReply)}
                 {chip(longReply ? "답 길이: 긴 답" : "답 길이: 짧은 답", () => setLongReply((on) => !on), longReply)}
                 {chip(photo ? "사진 붙음" : "사진 붙이기", () => setPhoto((on) => !on), photo)}
-                {chip(longStatus ? "실행줄: 최대 길이" : "실행줄: 보통", () => setLongStatus((on) => !on), longStatus)}
+                {chip(
+                  longStatus ? "실행줄: 여러 단계 (길게)" : "실행줄: 보통",
+                  () => setLongStatus((on) => !on),
+                  longStatus,
+                )}
               </ScrollView>
               <ScrollView
                 horizontal

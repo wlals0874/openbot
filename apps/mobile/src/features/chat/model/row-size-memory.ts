@@ -1,5 +1,7 @@
-// The height each row had when it was last measured, kept for the session across openings of the
-// same conversation. A row not measured yet starts at that height instead of the list's flat guess,
+import { isDynamicRecord } from "@openbot/contracts/runtime-values";
+
+// The height each row had when it was last measured, kept across openings of the same conversation
+// and, through row-size-file, across launches. A row not measured yet starts at that height instead of the list's flat guess,
 // so the measure that follows changes nothing above it and nothing jumps. Heights hold only for the
 // width and type size they were measured at: a rotation or a new text size starts over. The row is
 // always measured again; a height kept here is only where it starts.
@@ -35,6 +37,29 @@ export function rememberRowSize(memory: RowSizeMemory, scope: string, id: string
     const oldest = rows.keys().next().value;
     if (oldest === undefined) break;
     rows.delete(oldest);
+  }
+}
+
+// What is written down for the next launch: the newest rows of each scope, newest scope last. Only
+// row ids and heights, no content.
+export type SavedRowSizes = { v: 1; scopes: [string, [string, number][]][] };
+const SAVED_ROWS = 400;
+
+export function saveRowSizes(memory: RowSizeMemory, perScope = SAVED_ROWS): SavedRowSizes {
+  const scopes: SavedRowSizes["scopes"] = [];
+  for (const [scope, rows] of memory) scopes.push([scope, [...rows].slice(-perScope)]);
+  return { v: 1, scopes };
+}
+
+// Anything not in the saved shape is skipped: a bad file only means rows start at the flat guess.
+export function restoreRowSizes(memory: RowSizeMemory, saved: unknown) {
+  if (!isDynamicRecord(saved) || saved.v !== 1 || !Array.isArray(saved.scopes)) return;
+  for (const entry of saved.scopes) {
+    if (!Array.isArray(entry) || typeof entry[0] !== "string" || !Array.isArray(entry[1])) continue;
+    for (const row of entry[1]) {
+      if (Array.isArray(row) && typeof row[0] === "string" && typeof row[1] === "number")
+        rememberRowSize(memory, entry[0], row[0], row[1]);
+    }
   }
 }
 

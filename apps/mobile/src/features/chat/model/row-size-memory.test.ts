@@ -5,7 +5,9 @@ import {
   keptRowSize,
   NO_REMEASURE,
   rememberRowSize,
+  restoreRowSizes,
   rowSizeScope,
+  saveRowSizes,
 } from "./row-size-memory";
 
 const GUESS = 73;
@@ -67,5 +69,57 @@ describe("row size memory", () => {
     summary = addRemeasure(summary, 73, 1240);
     expect(summary).toEqual({ count: 2, maxDelta: 1167 });
     expect(Object.keys(summary).sort()).toEqual(["count", "maxDelta"]);
+  });
+});
+
+describe("row sizes kept across launches", () => {
+  it("opens with no jump after a launch from what the last launch measured", () => {
+    const before = createRowSizeMemory();
+    const scope = rowSizeScope("chat", 390, 1);
+    rememberRowSize(before, scope, "a", 46);
+    rememberRowSize(before, scope, "b", 695);
+    const after = createRowSizeMemory();
+    restoreRowSizes(after, JSON.parse(JSON.stringify(saveRowSizes(before))));
+    expect(keptRowSize(after, scope, "a")).toBe(46);
+    expect(keptRowSize(after, scope, "b")).toBe(695);
+  });
+
+  it("writes only the newest rows of each scope, and the newest scope stays newest", () => {
+    const memory = createRowSizeMemory();
+    for (let i = 0; i < 5; i++) rememberRowSize(memory, "old", `r${i}`, 50 + i);
+    rememberRowSize(memory, "new", "x", 80);
+    const saved = saveRowSizes(memory, 2);
+    expect(saved.scopes).toEqual([
+      [
+        "old",
+        [
+          ["r3", 53],
+          ["r4", 54],
+        ],
+      ],
+      ["new", [["x", 80]]],
+    ]);
+  });
+
+  it("skips a file that is not in the saved shape", () => {
+    const memory = createRowSizeMemory();
+    restoreRowSizes(memory, {
+      v: 1,
+      scopes: [
+        [
+          "s",
+          [
+            ["a", "tall"],
+            ["b", 70],
+          ],
+        ],
+        "junk",
+      ],
+    });
+    restoreRowSizes(memory, { v: 2, scopes: [["s", [["c", 90]]]] });
+    restoreRowSizes(memory, null);
+    expect(keptRowSize(memory, "s", "a")).toBeUndefined();
+    expect(keptRowSize(memory, "s", "b")).toBe(70);
+    expect(keptRowSize(memory, "s", "c")).toBeUndefined();
   });
 });

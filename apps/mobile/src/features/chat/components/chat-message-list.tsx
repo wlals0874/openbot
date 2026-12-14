@@ -134,9 +134,9 @@ import {
   WAITING_OUT_MS,
 } from "@/features/chat/model/chat-motion-tokens";
 import { rememberChatPlace } from "@/features/chat/model/chat-scroll-memory";
+import { rowSizeMemory, saveRowSizesSoon } from "@/features/chat/model/row-size-file";
 import {
   addRemeasure,
-  createRowSizeMemory,
   keptRowSize,
   NO_REMEASURE,
   rememberRowSize,
@@ -258,8 +258,8 @@ function rowType(message: VisibleMessage, routineGroups: RoutineGroupsState): st
 const ESTIMATED_ROW_SIZE = 73;
 // How long the prepend diagnostic waits for the size change that carries the added rows.
 const PREPEND_SETTLE_MS = 1000;
-// Row heights as last measured, for every list of this session (row-size-memory).
-const rowSizes = createRowSizeMemory();
+// Row heights as last measured, for every list, kept across launches (row-size-file).
+const rowSizes = rowSizeMemory();
 // The remeasure summary is logged once rows have stopped changing for this long.
 const REMEASURE_REPORT_MS = 600;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
@@ -2434,6 +2434,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       if (historyVisible && previous === ESTIMATED_ROW_SIZE && Math.abs(size - previous) >= 40)
         diag("chat.rowEstimate", { index, kind: itemData.kind, previous, size });
       rememberRowSize(rowSizes, sizeScope, itemKey, size);
+      saveRowSizesSoon();
       // Only a row's first measure is a remeasure: later changes are its content growing.
       if (measuredRows.current.scope !== sizeScope) measuredRows.current = { scope: sizeScope, ids: new Set() };
       if (!measuredRows.current.ids.has(itemKey)) {

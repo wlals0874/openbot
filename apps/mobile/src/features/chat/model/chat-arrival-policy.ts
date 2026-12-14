@@ -101,6 +101,19 @@ export function arrivalStop(
   return Math.max(0, over.limit, scroll);
 }
 
+// A list held at a first line keeps that line under the header while its rows are measured again
+// (cards and words that take their size late). The line is the one placed nearest the held stop.
+// Null when the stop still stands where it is.
+export function heldStopAgain(held: number, firsts: readonly number[], header: number, gap: number, end: number) {
+  let best: number | null = null;
+  for (const first of firsts) {
+    if (!Number.isFinite(first)) continue;
+    const limit = Math.max(0, Math.min(end, first - header - gap));
+    if (best === null || Math.abs(limit - held) < Math.abs(best - held)) best = limit;
+  }
+  return best === null || Math.abs(best - held) <= STOP_END_TOLERANCE ? null : best;
+}
+
 export function arrivalReadFrom(
   newLineRowId: string | null,
   arrivedReplyIds: readonly string[],

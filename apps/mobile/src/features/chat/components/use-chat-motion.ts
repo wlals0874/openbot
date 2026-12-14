@@ -27,6 +27,7 @@ import {
   endDistance,
   endNotice,
   endNoticeStands,
+  heldStopAgain,
   latestButtonVisible,
   openLanding,
   readingCandidates,
@@ -206,9 +207,12 @@ export function useChatMotion(
   // Whether the list stopped at the first line of what arrived. batchOverflow is its UI-thread copy.
   // Until the real end is reached, or the list follows it again, the end is read without slack.
   const stoppedAtFirst = useRef(false);
+  // Where the list was held at that first line, so it can be held there again as rows are measured.
+  const heldStop = useRef<number | null>(null);
   const setStopped = useCallback(
     (stopped: boolean) => {
       stoppedAtFirst.current = stopped;
+      if (!stopped) heldStop.current = null;
       batchOverflow.set(stopped);
     },
     [batchOverflow],
@@ -964,6 +968,7 @@ export function useChatMotion(
       setUserScrolled(true);
       setPinnedToLatest(false);
       setFollowing(false);
+      heldStop.current = offset;
       moveTo({ owner: "anchor", push: true, offset });
     },
     [setStopped, moveTo, setFollowing],
@@ -1045,6 +1050,19 @@ export function useChatMotion(
       // on the first change of the content, which can be the composer or a row far above. When they
       // fit after all and the person hasn't moved the list, it goes on to the end.
       if (recheckArrival()) return;
+      // Held at a first line, the list keeps that line under the header as its rows take their size,
+      // until the person moves it.
+      const held = heldStop.current;
+      if (held !== null && stopHolds(stoppedAtFirst.current, followLatest.current)) {
+        const free = !interrupted.get() && !dragging.get() && !momentum.get();
+        const read = free ? readingFirsts(readGuard.current) : null;
+        const again = read ? heldStopAgain(held, read.firsts, header, CHAT_FOCUS_GAP, endOffset()) : null;
+        if (again !== null) {
+          diag("chat.arrival", { mode: "stop-again", from: Math.round(held), target: Math.round(again) });
+          stopReading(again);
+          return;
+        }
+      }
       if (engineEnd.current && (!(growth.current || sendPinned.current) || height <= previous)) {
         moveTo({ owner: "growth", push: false });
         return;
@@ -1060,7 +1078,21 @@ export function useChatMotion(
       }
       moveTo({ owner: "growth", push: Date.now() < sendUntil.current });
     },
-    [content, moveTo, endOffset, readingStop, stopReading, setStopped, recheckArrival, retryArrival],
+    [
+      content,
+      moveTo,
+      endOffset,
+      readingStop,
+      readingFirsts,
+      stopReading,
+      setStopped,
+      recheckArrival,
+      retryArrival,
+      interrupted,
+      dragging,
+      momentum,
+      header,
+    ],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -1453,6 +1485,7 @@ export function useChatMotion(
 
   const onScrollBeginDrag = useCallback(() => {
     resumeAfterTap.current = false;
+    heldStop.current = null;
     dragFrom.current = { offset: scrollOffset.get(), following: followLatest.current };
     diag("chat.drag", {
       offset: Math.round(scrollOffset.get()),

@@ -7,6 +7,7 @@ import {
   endDistance,
   endNotice,
   endNoticeStands,
+  heldStopAgain,
   latestButtonShown,
   latestButtonVisible,
   readingCandidates,
@@ -281,5 +282,22 @@ describe("a stop at the very end", () => {
   it("is no stop when nothing is left below", () => {
     expect(stopHidesEnd(8146, 8147)).toBe(false);
     expect(stopHidesEnd(8100, 8147)).toBe(true);
+  });
+});
+
+describe("heldStopAgain", () => {
+  const header = 100;
+  const gap = 12;
+  it("leaves a stop whose line hasn't moved", () => {
+    expect(heldStopAgain(18211, [18323], header, gap, 18600)).toBeNull();
+    expect(heldStopAgain(18211, [18326], header, gap, 18600)).toBeNull();
+  });
+  it("follows the line when rows are measured again", () => {
+    expect(heldStopAgain(18211, [18400], header, gap, 18600)).toBe(18288);
+    expect(heldStopAgain(18211, [18200], header, gap, 18600)).toBe(18088);
+  });
+  it("takes the line placed nearest the stop and never passes the end", () => {
+    expect(heldStopAgain(18211, [Number.NaN, 17000, 18350], header, gap, 18600)).toBe(18238);
+    expect(heldStopAgain(18211, [18800], header, gap, 18300)).toBe(18300);
   });
 });

@@ -229,23 +229,23 @@ export function morphClipShifts(clip: MorphInsets): MorphShift[] {
   return shifts;
 }
 
-// The duet's reply comes in two beats: its grey pill widens into the bubble while the dots fade, then
-// the words show in the full bubble. Nothing is clipped: the words wait until there is room for all.
-export const DUET_GROW_END = 0.65;
+// The duet's reply, as recorded: its grey pill widens into the bubble on CSS ease while the dots fade,
+// and the words come in over the second half, when the bubble is already most of its size.
+export const DUET_WORDS_FROM = 0.5;
 
 export function duetGrowth(progress: number): number {
   "worklet";
-  return curveAt(CHAT_CURVE.easeOut, clamp01(progress / DUET_GROW_END));
+  return curveAt(CHAT_CURVE.ease, clamp01(progress));
 }
 
 export function duetLabelOpacity(progress: number): number {
   "worklet";
-  return 1 - clamp01(progress / DUET_GROW_END);
+  return 1 - clamp01(progress / DUET_WORDS_FROM);
 }
 
 export function duetWordsOpacity(progress: number): number {
   "worklet";
-  return clamp01((progress - DUET_GROW_END) / (1 - DUET_GROW_END));
+  return clamp01((progress - DUET_WORDS_FROM) / (1 - DUET_WORDS_FROM));
 }
 
 export function duetShape(

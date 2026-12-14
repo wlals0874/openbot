@@ -37,14 +37,18 @@ const WAVE_MS = 1000;
 const MEASURE_ROOM = 1000;
 // The duet's outline is barely there: the line, not the fill, at this share of the text colour.
 const OUTLINE_ALPHA = 0.14;
-// Milliseconds, read from the duet recording. The dot's flight comes first when there is a read mark
-// to fly from; the rest follows it.
-const FLY_MS = 320;
+// Milliseconds, read frame by frame from the duet recording, all on CSS ease. The dot flies for 300ms
+// and grows to full size in its first 130ms; the pill starts opening 233ms after the dot leaves, opens
+// over 350ms, and its words fade in once it is nearly open. The close to three dots is not in the
+// recording: it keeps the earlier gap after the words and the open's length.
+const FLY_MS = 300;
+const FLY_GROW_MS = 130;
 const DOT_IN = [0, 80] as const;
-const OPEN = [100, 230] as const;
-const WORDS_IN = [230, 330] as const;
-const CLOSE = [700, 900] as const;
-const DOTS_IN = [800, 900] as const;
+const OPEN = [100, 450] as const;
+const OPEN_AFTER_FLY_MS = 233;
+const WORDS_IN = [350, 450] as const;
+const CLOSE = [820, 1170] as const;
+const DOTS_IN = [1070, 1170] as const;
 const END = CLOSE[1];
 const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
@@ -73,7 +77,7 @@ function stage(t: number, span: readonly [number, number]): number {
 
 function eased(t: number, span: readonly [number, number]): number {
   "worklet";
-  return curveAt(CHAT_CURVE.easeOut, stage(t, span));
+  return curveAt(CHAT_CURVE.ease, stage(t, span));
 }
 
 export function DuetReadReceipt({ receipt }: { receipt: DuetReceipt }) {
@@ -144,6 +148,7 @@ export function DuetWaitingPill({
   const clock = useSharedValue(0);
   const lead = useSharedValue(0);
   const flight = useSharedValue({ x: 0, y: 0 });
+  const flying = useSharedValue(false);
   const labelWidth = useSharedValue(0);
   // Where the pill opens from: the dot at first, the three dots when a later status reopens it.
   const openFrom = useSharedValue<number>(DUET_PILL.height);
@@ -183,13 +188,14 @@ export function DuetWaitingPill({
           x: start.pageX + start.width / 2 - (end.pageX + end.width / 2),
           y: start.pageY + start.height / 2 - (end.pageY + end.height / 2),
         });
-        lead.set(FLY_MS);
+        lead.set(OPEN_AFTER_FLY_MS - OPEN[0]);
+        flying.set(true);
         flown.set(true);
       }
       const total = lead.get() + END;
       clock.set(withTiming(total, { ...LINEAR, duration: total }));
     });
-  }, [ready, reducedMotion, receipt, clock, lead, flight, dotRef]);
+  }, [ready, reducedMotion, receipt, clock, lead, flight, flying, dotRef]);
   const box = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
     const start = openFrom.get();
@@ -202,14 +208,18 @@ export function DuetWaitingPill({
   });
   const sweep = useAnimatedStyle(() => ({ width: `${eased(clock.get() - lead.get(), CLOSE) * 100}%` }));
   const dot = useAnimatedStyle(() => {
-    const flying = lead.get();
-    const t = clock.get() - flying;
-    const left = flying > 0 ? 1 - curveAt(CHAT_CURVE.easeOut, Math.min(1, clock.get() / flying)) : 0;
-    const shown = flying > 0 ? 1 : stage(t, DOT_IN);
+    const flew = flying.get();
+    const t = clock.get() - lead.get();
+    const left = flew ? 1 - curveAt(CHAT_CURVE.ease, Math.min(1, clock.get() / FLY_MS)) : 0;
+    const grown = flew ? curveAt(CHAT_CURVE.ease, Math.min(1, clock.get() / FLY_GROW_MS)) : 1;
     const away = flight.get();
     return {
-      opacity: shown * (1 - stage(t, CLOSE)),
-      transform: [{ translateX: away.x * left }, { translateY: away.y * left }],
+      opacity: (flew ? 1 : stage(t, DOT_IN)) * (1 - stage(t, CLOSE)),
+      transform: [
+        { translateX: away.x * left },
+        { translateY: away.y * left },
+        { scale: RECEIPT_DOT / DOT + (1 - RECEIPT_DOT / DOT) * grown },
+      ],
     };
   });
   const words = useAnimatedStyle(() => {

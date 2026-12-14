@@ -1,6 +1,8 @@
 export const CHAT_CURVE = {
   easeOut: [0.23, 1, 0.32, 1],
   easeInOut: [0.45, 0, 0.25, 1],
+  // CSS ease: a soft start and a long, gentle stop. Every motion in the duet recording fits it.
+  ease: [0.25, 0.1, 0.25, 1],
 } as const;
 
 export const CHAT_MORPH = {

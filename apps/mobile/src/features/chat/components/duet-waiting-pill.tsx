@@ -22,11 +22,10 @@ import { scheduleOnUI } from "react-native-worklets";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { CHAT_CURVE, curveAt } from "../model/chat-motion-curves";
 
-// The duet's waiting row, as its recording shows it: the dot of the read mark under the last message
-// turns red and flies down into the row, an outlined pill opens out of it to the right, the status
-// words show, then a grey fill sweeps in from the left while the words go and the pill closes to three
-// dots. That close happens once: a later status opens the pill again and it stays open, only its words
-// changing and its width following them. Only the chat motion lab shows it (ChatMotionTuning.duetWaiting).
+// The duet's waiting row: the dot of the read mark under the last message turns red and flies down into
+// the row, where it becomes three dots in a grey pill. After a moment the pill opens out to the right
+// into the status and stays open: a later status only changes its words, its width following them.
+// Only the chat motion lab shows it (ChatMotionTuning.duetWaiting).
 export const DUET_PILL = { height: 44, dotsWidth: 64 } as const;
 
 const DOT = 8;
@@ -56,9 +55,12 @@ const SWAP_MS = 180;
 const RESIZE_MS = 300;
 // The three dots give way to the dot as the pill opens again.
 const REOPEN_FADE_MS = 150;
+// How long the three dots show before the pill opens into the status.
+const DOTS_HOLD_MS = 600;
 const CLOSE = [1020, 1470] as const;
 const DOTS_IN = [1320, 1470] as const;
-const END = CLOSE[1];
+// In the first pass the landed dot gives way to the three dots as the pill takes their width.
+const DOTS_FORM = [OPEN[1] - 200, OPEN[1]] as const;
 const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
 const RECEIPT_IN_MS = 450;
@@ -162,6 +164,8 @@ export function DuetWaitingPill({
   // A status replaced while its words show: 0 to 1 as the old words leave and the new ones come.
   const swap = useSharedValue(1);
   const reopened = useSharedValue(1);
+  // The first pass: the dot lands and becomes three dots, and the status is not open yet.
+  const intro = useSharedValue(true);
   // Where the pill opens from: the dot at first, the three dots when a later status reopens it.
   const openFrom = useSharedValue<number>(DUET_PILL.height);
   useEffect(() => {
@@ -184,6 +188,8 @@ export function DuetWaitingPill({
     setLeaving(shown);
     scheduleOnUI(() => {
       "worklet";
+      // The dots show first; the pill opens into whichever status is current then.
+      if (intro.get()) return;
       const t = clock.get() - lead.get();
       const resting = lead.get() + WORDS_RISE[1];
       // Still flying in or opening: the new words come in as the old ones would have, and the pill
@@ -223,11 +229,13 @@ export function DuetWaitingPill({
     labelWidth,
     flying,
     reopened,
+    intro,
   ]);
   useEffect(() => {
     if (!ready || clock.get() > 0) return;
     if (reducedMotion) {
       // The pill shows open with its words, and stays so.
+      intro.set(false);
       clock.set(WORDS_RISE[1]);
       return;
     }
@@ -247,21 +255,42 @@ export function DuetWaitingPill({
         flying.set(true);
         flown.set(true);
       }
-      const total = lead.get() + END;
-      clock.set(withTiming(total, { ...LINEAR, duration: total }));
+      const formed = lead.get() + OPEN[1];
+      clock.set(
+        withTiming(formed, { ...LINEAR, duration: formed }, (finished) => {
+          "worklet";
+          if (!finished) return;
+          // From the dots, after a moment, open into the status and stay open.
+          intro.set(false);
+          openFrom.set(DUET_PILL.dotsWidth);
+          flying.set(false);
+          reopened.set(0);
+          reopened.set(withDelay(DOTS_HOLD_MS, withTiming(1, { ...LINEAR, duration: REOPEN_FADE_MS })));
+          const resting = lead.get() + WORDS_RISE[1];
+          clock.set(lead.get() + OPEN[0]);
+          clock.set(withDelay(DOTS_HOLD_MS, withTiming(resting, { ...LINEAR, duration: WORDS_RISE[1] - OPEN[0] })));
+        }),
+      );
     });
-  }, [ready, reducedMotion, receipt, clock, lead, flight, flying, dotRef]);
+  }, [ready, reducedMotion, receipt, clock, lead, flight, flying, dotRef, intro, openFrom, reopened]);
   const box = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
+    if (intro.get()) return { width: DUET_PILL.height + (DUET_PILL.dotsWidth - DUET_PILL.height) * eased(t, OPEN) };
     const start = openFrom.get();
     const open = start + (labelWidth.get() - start) * eased(t, OPEN);
     return { width: open + (DUET_PILL.dotsWidth - open) * eased(t, CLOSE) };
   });
   const outline = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();
+    if (intro.get()) return { opacity: 0 };
     return { opacity: OUTLINE_ALPHA * stage(t, OPEN) * (1 - stage(t, CLOSE)) };
   });
-  const sweep = useAnimatedStyle(() => ({ width: `${eased(clock.get() - lead.get(), CLOSE) * 100}%` }));
+  // The grey fill of the dots: it sweeps in as they form or as the pill closes, and fades as it opens.
+  const sweep = useAnimatedStyle(() => {
+    const t = clock.get() - lead.get();
+    const shown = intro.get() ? eased(t, OPEN) : Math.max(eased(t, CLOSE), 1 - reopened.get());
+    return { width: `${shown * 100}%` };
+  });
   const dot = useAnimatedStyle(() => {
     const flew = flying.get();
     const t = clock.get() - lead.get();
@@ -269,7 +298,9 @@ export function DuetWaitingPill({
     const grown = flew ? curveAt(CHAT_CURVE.ease, Math.min(1, clock.get() / FLY_GROW_MS)) : 1;
     const away = flight.get();
     return {
-      opacity: (flew ? 1 : stage(t, DOT_IN)) * (1 - stage(t, CLOSE)) * reopened.get(),
+      opacity: intro.get()
+        ? (flew ? 1 : stage(t, DOT_IN)) * (1 - stage(t, DOTS_FORM))
+        : stage(t, DOT_IN) * (1 - stage(t, CLOSE)) * reopened.get(),
       transform: [
         { translateX: away.x * left },
         { translateY: away.y * left },
@@ -281,7 +312,7 @@ export function DuetWaitingPill({
     const t = clock.get() - lead.get();
     const coming = curveAt(CHAT_CURVE.ease, swap.get());
     return {
-      opacity: eased(t, WORDS_IN) * coming * (1 - eased(t, CLOSE)),
+      opacity: intro.get() ? 0 : eased(t, WORDS_IN) * coming * (1 - eased(t, CLOSE)),
       transform: [{ translateY: RISE * (1 - eased(t, WORDS_RISE)) + RISE * (1 - coming) }],
     };
   });
@@ -289,9 +320,10 @@ export function DuetWaitingPill({
     const going = curveAt(CHAT_CURVE.ease, swap.get());
     return { opacity: 1 - going, transform: [{ translateY: -RISE * going }] };
   });
-  const dots = useAnimatedStyle(() => ({
-    opacity: Math.max(stage(clock.get() - lead.get(), DOTS_IN), 1 - reopened.get()),
-  }));
+  const dots = useAnimatedStyle(() => {
+    const t = clock.get() - lead.get();
+    return { opacity: intro.get() ? stage(t, DOTS_FORM) : Math.max(stage(t, DOTS_IN), 1 - reopened.get()) };
+  });
   return (
     <View>
       {/* The words' own width, measured where nothing narrows them. */}

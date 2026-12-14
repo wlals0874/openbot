@@ -26,7 +26,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useFontScale } from "@/shared/lib/font-scale";
-import { CHAT_MOTION, CHAT_SPRING, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
+import { CHAT_SPRING, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
 import {
   type MorphShift,
   type MorphSize,
@@ -43,6 +43,7 @@ import {
 } from "../model/reply-morph";
 import { closePillSlot, pillRectFor } from "../model/reply-pill";
 import { type ReplyPill, ReplyPillsContext } from "./chat-activity-row";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ComposerEdgeContext } from "./composer-emerge";
 import { placeInList } from "./list-frame";
 
@@ -83,6 +84,7 @@ export function useReplyMorph(
   const [pill] = useState(() => (offered && !offered.taken ? offered : null));
   const [trails] = useState(trailing);
   const slots = useContext(ReplyPillsContext)?.slots;
+  const morphMs = useContext(ChatMotionTuningContext).replyMorphMs;
   const list = useContext(ComposerEdgeContext)?.list;
   const rootRef = useAnimatedRef<ViewInstance>();
   const key = pill?.key;
@@ -151,7 +153,7 @@ export function useReplyMorph(
         shownHeight.set(bubble.height);
       }
       progress.set(
-        withTiming(1, { ...LINEAR, duration: morphDuration(grown, CHAT_MOTION.replyMorph, REDUCED_FADE_MS) }, () => {
+        withTiming(1, { ...LINEAR, duration: morphDuration(grown, morphMs, REDUCED_FADE_MS) }, () => {
           "worklet";
           scheduleOnRN(finish);
         }),
@@ -175,9 +177,9 @@ export function useReplyMorph(
     const timer = setTimeout(() => {
       progress.set(1);
       finish();
-    }, CHAT_MOTION.replyMorph * 3);
+    }, morphMs * 3);
     return () => clearTimeout(timer);
-  }, [pill, progress, finish]);
+  }, [pill, progress, finish, morphMs]);
   const surface = useAnimatedStyle(() => {
     const from = start.get();
     const p = progress.get();

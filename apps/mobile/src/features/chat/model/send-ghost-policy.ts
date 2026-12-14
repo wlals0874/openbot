@@ -51,13 +51,14 @@ export function flightGap(from: GhostFrame, now: GhostFrame): GhostFrame {
   return { x: from.x - now.x, y: from.y - now.y, width: from.width - now.width, height: from.height - now.height };
 }
 
-export function flightBox(now: GhostFrame, gap: GhostFrame, p: number): GhostFrame {
+// The width can close ahead of the place (widthP), which lets the far edge dip in and come back.
+export function flightBox(now: GhostFrame, gap: GhostFrame, p: number, widthP = p): GhostFrame {
   "worklet";
   const rest = 1 - p;
   return {
     x: now.x + gap.x * rest,
     y: now.y + gap.y * rest,
-    width: now.width + gap.width * rest,
+    width: now.width + gap.width * (1 - widthP),
     height: now.height + gap.height * rest,
   };
 }

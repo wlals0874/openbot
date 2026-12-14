@@ -124,3 +124,13 @@ export function springRest(span: number) {
   "worklet";
   return Math.min(span * SPRING_REST_SHARE, SPRING_REST_MAX);
 }
+
+// How far a critically damped move of this rate has come after `seconds`. A send ghost can close its
+// width on a faster one than its place, as the duet's does (width about 230ms, place about 370ms),
+// and never falls behind the place's own progress.
+export function fasterProgress(omega: number | null, seconds: number, progress: number) {
+  "worklet";
+  if (omega === null || seconds <= 0) return progress;
+  const t = omega * seconds;
+  return Math.max(progress, 1 - (1 + t) * Math.exp(-t));
+}

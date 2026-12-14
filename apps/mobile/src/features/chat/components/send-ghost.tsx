@@ -4,6 +4,7 @@ import {
   createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -24,6 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { runOnUISync, scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { diag } from "@/shared/lib/diag-log";
+import { fasterProgress } from "../model/chat-motion-policy";
 import { CHAT_SCALE, CHAT_SPRING, SEND_FILL_MS, SEND_SHARPEN_MS, SEND_SOFT_OPACITY } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
 import {
@@ -52,6 +54,7 @@ import {
   WRAP_DIFFERS,
   WRAP_SAME,
 } from "../model/send-ghost-policy";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { type ListFrame, placeInList } from "./list-frame";
 
 // A sent message leaves the composer as a ghost of its own text: the text block takes the bubble
@@ -408,6 +411,9 @@ function FlyingGhost({
   const elapsed = useSharedValue(-1);
   const startedAt = useSharedValue(-1);
   const progress = useSharedValue(0);
+  // The width's own progress: the place's, unless the lab tries a faster width.
+  const widthProgress = useSharedValue(0);
+  const widthOmega = useContext(ChatMotionTuningContext).ghostWidthOmega;
   const waited = useSharedValue(0);
   // How far the ghost starts from its row. The gap closes on the push curve while the ghost rides
   // the row, so it moves with the list and ends on the row exactly.
@@ -480,6 +486,8 @@ function FlyingGhost({
       return;
     }
     const p = progress.get();
+    const pw = fasterProgress(widthOmega, (elapsed.get() - startedAt.get()) / 1000, p);
+    widthProgress.set(pw);
     const rest = 1 - p;
     // The list can move the row inside it, such as when it re-measures the row. The ghost does not jump
     // with it: the move joins the distance still to go.
@@ -493,13 +501,13 @@ function FlyingGhost({
     }
     if (!left.get()) {
       const card = measure(cardRef);
-      const box = flightBox(now, gap.get() ?? closing, p);
+      const box = flightBox(now, gap.get() ?? closing, p, pw);
       if (card && box.y + box.height <= card.pageY - root.pageY) {
         left.set(true);
         scheduleOnRN(leaveComposer, id);
       }
     }
-    if (!flightLanded(flightBox(now, gap.get() ?? closing, p), now, p)) return;
+    if (!flightLanded(flightBox(now, gap.get() ?? closing, p, pw), now, p)) return;
     landed.set(true);
     revealed.set(revealedWith(revealed.get(), [id], MAX_REVEALED));
     scheduleOnRN(logLanding, words.get().wrap, words.get().swapped, Math.round(elapsed.get()), true);
@@ -530,7 +538,7 @@ function FlyingGhost({
     if (sendGhostHidden(revealed.get(), id)) return { opacity: 0 };
     const closing = gap.get();
     const now = row.get();
-    const box = closing && now ? flightBox(now, closing, progress.get()) : origin.frame;
+    const box = closing && now ? flightBox(now, closing, progress.get(), widthProgress.get()) : origin.frame;
     const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
     const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
     return {

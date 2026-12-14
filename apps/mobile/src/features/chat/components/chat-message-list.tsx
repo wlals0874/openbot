@@ -2877,6 +2877,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   const atBottom = motion.atBottom;
   // Only a place the person scrolled to is worth keeping, not where opening or a jump left the list.
   const dragged = useRef(false);
+  // A fling is kept apart from dragged: reaching the end mid-fling clears dragged, and the follow
+  // intent must still be read where the fling comes to rest.
+  const flung = useRef(false);
   const placeMoved = useRef<string | null>(null);
   useEffect(() => {
     if (atBottom) {
@@ -2886,6 +2889,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   }, [placeKey, atBottom]);
   const onScrollBeginDrag = useCallback(() => {
     dragged.current = true;
+    flung.current = false;
     placeMoved.current = placeKey;
     followScrollBegin();
   }, [followScrollBegin, placeKey]);
@@ -2921,12 +2925,14 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
   // A programmatic scroll may also emit momentum-end. Only a drag may change follow intent.
   const onMomentumBegin = useCallback(() => {
-    if (dragged.current) motion.beginMomentum();
+    flung.current = dragged.current;
+    if (flung.current) motion.beginMomentum();
   }, [motion.beginMomentum]);
   const onMomentumEnd = useCallback(
     (event: { nativeEvent: NativeScrollEvent }) => {
       motion.endMomentum();
-      if (!dragged.current) return;
+      if (!flung.current) return;
+      flung.current = false;
       dragged.current = false;
       onScrollEndDrag(event);
     },

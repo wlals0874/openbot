@@ -19,11 +19,19 @@ export function stopHolds(stopped: boolean, following: boolean) {
   return stopped && !following;
 }
 
+// A stop this close to the end is no stop: the list goes to the end and stays out of the held state.
+export const STOP_END_TOLERANCE = 4;
+
 // A held list is at the end only when nothing is left below: the rest of what arrived may be
 // shorter than the slack.
 export function endSlack(slack: number, stopped: boolean) {
   "worklet";
   return stopped ? 0 : slack;
+}
+
+// Whether a stop at the first line hides anything at all.
+export function stopHidesEnd(stop: number, end: number) {
+  return end - stop > STOP_END_TOLERANCE;
 }
 
 // What the end state is told. An end read under a stop is named apart, so one read before the stop

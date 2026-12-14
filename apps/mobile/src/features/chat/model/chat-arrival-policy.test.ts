@@ -10,6 +10,7 @@ import {
   latestButtonShown,
   latestButtonVisible,
   readingCandidates,
+  stopHidesEnd,
   stopHolds,
 } from "./chat-arrival-policy";
 import { chatContentIsVisible } from "./chat-layout";
@@ -273,5 +274,12 @@ describe("keyboard handoff", () => {
     expect(keyboardRideOffset({ ...from, target: Number.NaN }, 100, 900, true)).toBeNull();
     expect(keyboardRideOffset(from, Number.NaN, 900, true)).toBeNull();
     expect(motionTarget({ owner: "resize", push: false }, -30, 120)).toBe(0);
+  });
+});
+
+describe("a stop at the very end", () => {
+  it("is no stop when nothing is left below", () => {
+    expect(stopHidesEnd(8146, 8147)).toBe(false);
+    expect(stopHidesEnd(8100, 8147)).toBe(true);
   });
 });

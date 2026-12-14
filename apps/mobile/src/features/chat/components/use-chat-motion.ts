@@ -29,6 +29,7 @@ import {
   latestButtonVisible,
   openLanding,
   readingCandidates,
+  stopHidesEnd,
   stopHolds,
 } from "../model/chat-arrival-policy";
 import { type ArrivalRecheck, arrivalRecheckStep } from "../model/chat-arrival-recheck";
@@ -1039,8 +1040,9 @@ export function useChatMotion(
       }
       if (!followLatest.current || !(growth.current || sendPinned.current) || height <= previous) return;
       // A reply that grows past the room stops with its first line under the header.
+      // A stop that leaves nothing below is no stop: the list follows on and the button stays away.
       const stop = readingStop(endOffset());
-      if (stop !== null) {
+      if (stop !== null && stopHidesEnd(stop, endOffset())) {
         diag("chat.arrival", { mode: "grow-stop", target: Math.round(stop), end: Math.round(endOffset()) });
         stopReading(stop);
         return;

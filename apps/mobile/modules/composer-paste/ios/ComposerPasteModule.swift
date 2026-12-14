@@ -25,6 +25,28 @@ final class ComposerPasteView: ExpoView {
     }
     return true
   }
+
+  override func didAddSubview(_ subview: UIView) {
+    super.didAddSubview(subview)
+    turnOffWritingTools()
+  }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    turnOffWritingTools()
+  }
+
+  /// The composer field shows no Writing Tools button over the keyboard, nor in its edit menu.
+  private func turnOffWritingTools() {
+    guard #available(iOS 18.0, *) else { return }
+    var views: [UIView] = [self]
+    while let view = views.popLast() {
+      if let field = view as? UITextView, field.writingToolsBehavior != UIWritingToolsBehavior.none {
+        field.writingToolsBehavior = UIWritingToolsBehavior.none
+      }
+      views.append(contentsOf: view.subviews)
+    }
+  }
 }
 
 /// Wraps the chat. A drop of photos, videos or other files from another app, such as the screenshot

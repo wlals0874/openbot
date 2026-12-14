@@ -165,6 +165,8 @@ export interface ChatComposerProps {
   replyTarget: ChatBubbleMessage | null;
   replyFocusVersion: number;
   focusVersion?: number;
+  // Each new value sends the draft as the send button would. The chat motion lab plays its scenes with it.
+  sendVersion?: number;
   handoffFocusVersion?: number;
   onCancelReply: () => void;
   voice?: ComposerVoice;
@@ -241,6 +243,7 @@ export const ChatComposer = memo(function ChatComposer({
   replyTarget,
   replyFocusVersion,
   focusVersion = 0,
+  sendVersion = 0,
   handoffFocusVersion = 0,
   onCancelReply,
   voice,
@@ -847,6 +850,16 @@ export const ChatComposer = memo(function ChatComposer({
     }
     void sendAndCloseField(latestTextRef.current);
   }
+  const sentVersion = useRef(sendVersion);
+  const latestRequestSend = useRef(requestSend);
+  latestRequestSend.current = requestSend;
+  useEffect(() => {
+    if (sentVersion.current === sendVersion) return;
+    sentVersion.current = sendVersion;
+    // A draft written from outside the field never counts as an edit, so it opens the gate itself.
+    sendGate.edit();
+    latestRequestSend.current();
+  }, [sendGate, sendVersion]);
 
   function submitKey(text: string): void {
     if (control.mode !== "send" || !controlReady || voiceOpen) return;

@@ -3,6 +3,7 @@ import { Typography } from "heroui-native";
 import Bell from "lucide-react-native/icons/bell";
 import Bot from "lucide-react-native/icons/bot";
 import CreditCard from "lucide-react-native/icons/credit-card";
+import FlaskConical from "lucide-react-native/icons/flask-conical";
 import Gift from "lucide-react-native/icons/gift";
 import Info from "lucide-react-native/icons/info";
 import Languages from "lucide-react-native/icons/languages";
@@ -19,6 +20,7 @@ import WandSparkles from "lucide-react-native/icons/wand-sparkles";
 import { useCallback } from "react";
 import { mobileUserName } from "@/features/auth/api/mobile-user-name";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
+import { LAB_TEXT } from "@/features/chat/screens/chat-lab-screen";
 import { CreditStar } from "@/features/settings/components/credit-star";
 import { SettingsContent, SettingsRow, SettingsSection } from "@/features/settings/components/settings-content";
 import { RowIcon } from "@/features/settings/components/settings-row-icon";
@@ -158,6 +160,11 @@ export function SettingsScreen() {
         </SettingsRow>
         <SettingsRow leading={<RowIcon icon={Info} />} onPress={() => router.push("/settings/about")}>
           <Typography.Paragraph>{t("mobile.settings.home.about")}</Typography.Paragraph>
+        </SettingsRow>
+      </SettingsSection>
+      <SettingsSection footer={LAB_TEXT.entryNote}>
+        <SettingsRow leading={<RowIcon icon={FlaskConical} />} onPress={() => router.push("/chat-lab")}>
+          <Typography.Paragraph>{LAB_TEXT.entry}</Typography.Paragraph>
         </SettingsRow>
       </SettingsSection>
     </SettingsContent>

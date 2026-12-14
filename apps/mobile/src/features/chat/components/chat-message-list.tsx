@@ -2138,6 +2138,24 @@ export const ChatMessageList = memo(function ChatMessageList({
         }
       : null,
   );
+  // Why the list did or didn't start at the held row, logged once per room when the row is first known.
+  const openingLogged = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusMessageId || openingLogged.current === conversationKey) return;
+    if (focusId === null && historyState !== "ready") return;
+    openingLogged.current = conversationKey;
+    diag("chat.openingPick", {
+      byList: opening !== null,
+      sameRow: opening !== null && opening.rowId === focusId,
+      sameData: opening !== null && opening.dataKey === `${conversationKey}:${motion.latestGeneration}`,
+      startsAtEnd: motion.startsAtEnd,
+      history: historyState,
+      unread: focusUnread,
+      index: focusIndex,
+      pickedIndex: opening?.index.index ?? null,
+      rows: rows.length,
+    });
+  });
   const focusHandlers = useLatest({ openAt: motion.openAt, onFocusPlaced, focusOffset, focusId, conversationKey });
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
   const [highlightShown] = useState(() => new Set<string>());

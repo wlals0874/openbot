@@ -1423,19 +1423,25 @@ export function useChatMotion(
       // A list that started at the row has placed it already. Its place is read once and the row is
       // moved only when a remembered place differs.
       let byList = false;
+      let listMiss: string | null = startedThere ? null : "notStarted";
       if (startedThere) {
         const list = listRef.current;
         const state = list?.getState();
         const at = state?.indexByKey(rowId);
-        if (list && state && at !== undefined && state.sizeAtIndex(at) !== undefined) {
+        if (!list || !state || at === undefined) listMiss = "noRow";
+        else if (state.sizeAtIndex(at) === undefined) listMiss = "unmeasured";
+        else {
           const anchor = list.anchorVisibleContent({ key: rowId, hold: false });
           const seen = anchor ? -anchor.offset : state.positionAtIndex(at) + header - state.scroll;
           if (seen >= 0 && seen < state.scrollLength) {
             if (place === undefined || Math.abs(seen - place) <= FOCUS_PLACE_TOLERANCE) {
               shown = seen;
               byList = true;
-            } else viewOffset += place - seen;
-          }
+            } else {
+              listMiss = "placeOff";
+              viewOffset += place - seen;
+            }
+          } else listMiss = `offscreen:${Math.round(seen)}`;
         }
       }
       try {
@@ -1490,6 +1496,7 @@ export function useChatMotion(
         place: place === undefined ? null : Math.round(place),
         landed: shown === null ? null : Math.round(shown),
         byList,
+        listMiss,
         toEnd: Math.round(endOffset() - (listRef.current?.getState().scroll ?? 0)),
       });
       reveal();

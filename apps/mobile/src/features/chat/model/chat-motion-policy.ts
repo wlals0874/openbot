@@ -114,3 +114,13 @@ export function createMotionQueue(schedule: (run: () => void) => number, cancel:
     },
   };
 }
+
+// A chat spring rests once it is this share of its distance away and slow, and never further than
+// SPRING_REST_MAX: resting snaps to the target, and a share of a long move is a step the eye catches.
+const SPRING_REST_SHARE = 1e-3;
+const SPRING_REST_MAX = 1;
+
+export function springRest(span: number) {
+  "worklet";
+  return Math.min(span * SPRING_REST_SHARE, SPRING_REST_MAX);
+}

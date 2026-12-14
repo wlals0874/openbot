@@ -1,4 +1,5 @@
 import { type AnimationCallback, type AnimationObject, defineAnimation } from "react-native-reanimated";
+import { springRest } from "./chat-motion-policy";
 import type { CHAT_SPRING } from "./chat-motion-tokens";
 
 type ChatSpring = (typeof CHAT_SPRING)[keyof typeof CHAT_SPRING];
@@ -18,8 +19,6 @@ const FRAME_MS = 1000 / 60;
 // its time. A longer stall, such as the keyboard keeper taking focus during a second send, is not: a
 // spring that caught up on it would jump in one frame.
 const MAX_STEP_MS = 2 * FRAME_MS;
-// A spring rests once it is this share of its distance away and slow.
-const REST_SHARE = 1e-3;
 // The fastest a chat spring moves from rest, in points per second. A long move, such as the push for a
 // bubble taller than the screen, takes longer instead of crossing the screen in a few frames; a short
 // one keeps its curve. The floor keeps a very long move from crawling.
@@ -58,7 +57,7 @@ export function withChatSpring(
       const decay = Math.exp(-omega * dt);
       const next = (offset + carry * dt) * decay;
       const velocity = (animation.velocity - omega * carry * dt) * decay;
-      const rest = animation.span * REST_SHARE;
+      const rest = springRest(animation.span);
       if (next * offset < 0 || (Math.abs(next) < rest && Math.abs(velocity) < rest * omega)) {
         animation.current = animation.toValue;
         animation.velocity = 0;

@@ -196,6 +196,7 @@ import { ChatImageGeneration, imageGenerationStatus } from "./chat-image-generat
 import { ChatImageViewerProvider, isStackImage, isViewableImage } from "./chat-image-viewer";
 import { ChatMessageActionsButton, ChatMessageReactions, useMessageActions } from "./chat-message-actions";
 import { ChatMessageGesture } from "./chat-message-gesture";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { ChatOutboxStatus, OutboxMessageMenu, type OutboxRowStatus } from "./chat-outbox-status";
 import { ChatSelectableText } from "./chat-selectable-text";
 import {
@@ -772,10 +773,12 @@ const MessageRow = memo(function MessageRow({
   // Decided once, on the frame the reply unfolds: with its own waiting row's surface still there, the
   // bubble grows out of it. Otherwise the reply enters as it always did.
   const pills = useContext(ReplyPillsContext);
+  // The lab duet: a reply pops out of its tail corner where the waiting row stood, and grows from none.
+  const duet = useContext(ChatMotionTuningContext).duetWaiting;
   const pillRef = useRef<ReplyPill | null | undefined>(undefined);
   if (pillRef.current === undefined && rises)
     pillRef.current =
-      tookOver.current && !reducedMotion && message.kind === "message"
+      tookOver.current && !reducedMotion && !duet && message.kind === "message"
         ? replyPillFor(pills, message.speaker?.id, message.id)
         : null;
   const pill = pillRef.current ?? null;
@@ -1242,7 +1245,13 @@ const MessageRow = memo(function MessageRow({
     );
   if (message.kind !== "message") return rendered;
   const shown = rises ? (
-    <ComposerEmerge rise bloom={tookOver.current} morph={pill !== null} delay={entrance ? delay : 0}>
+    <ComposerEmerge
+      rise
+      bloom={tookOver.current}
+      morph={pill !== null}
+      pop={duet ? (message.author === "agent" ? "left" : "right") : undefined}
+      delay={entrance ? delay : 0}
+    >
       {rendered}
     </ComposerEmerge>
   ) : (

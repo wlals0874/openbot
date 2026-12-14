@@ -101,8 +101,7 @@ const KEYBOARD_WAIT_MS = 450;
 // The variants from the duet recording (reports/duet-apply-plan.md): the ghost's width closes ahead of its
 // place (about 230ms against 370ms), and a one-line reply grows out of its pill in about 200ms.
 const DUET_WIDTH_OMEGA = 28;
-// The duet's reply grows for about 390ms in the recording.
-const DUET_REPLY_MORPH_MS = 390;
+const DUET_REPLY_MORPH_MS = 200;
 
 type Scene = "one" | "two" | "photo" | "long" | "twice" | "reading" | "sendup" | "kb" | "reset";
 const SCENES: { scene: Scene; label: string }[] = [
@@ -165,7 +164,8 @@ export function ChatLabScreen() {
       ghostWidthOmega: widthFirst ? DUET_WIDTH_OMEGA : CHAT_MOTION_DEFAULTS.ghostWidthOmega,
       replyMorphMs: quickMorph ? DUET_REPLY_MORPH_MS : CHAT_MOTION_DEFAULTS.replyMorphMs,
       duetWaiting,
-      textReveal,
+      // The duet's reply has no writing effect.
+      textReveal: textReveal && !duetWaiting,
     }),
     [widthFirst, quickMorph, duetWaiting, textReveal],
   );
@@ -303,7 +303,8 @@ export function ChatLabScreen() {
     setMessages((current) => [...current, row]);
     setDraft("");
     // As in the chat: a plain text send flies as a ghost; one with a photo comes up from the composer.
-    if (!photo) sendGhost.start(id);
+    // The duet's comes up from the composer too, and pops out of its tail corner.
+    if (!photo && !duetWaiting) sendGhost.start(id);
     setPhoto(false);
     if (autoReply) reply(longReply);
     return true;
@@ -511,7 +512,7 @@ export function ChatLabScreen() {
                   widthFirst,
                 )}
                 {chip(
-                  quickMorph ? "답 모핑: 390ms (듀엣)" : "답 모핑: 340ms (지금)",
+                  quickMorph ? "답 모핑: 200ms (듀엣)" : "답 모핑: 340ms (지금)",
                   () => setQuickMorph((on) => !on),
                   quickMorph,
                 )}

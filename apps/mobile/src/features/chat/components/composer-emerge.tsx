@@ -25,6 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { CHAT_CURVE, curveAt } from "../model/chat-motion-curves";
 import {
   CHAT_SCALE,
   CHAT_SPRING,
@@ -64,6 +65,12 @@ const SHARPEN = Easing.out(Easing.cubic);
 const GONE = { opacity: 0 };
 // A one-line bubble: its text line and padding. A taller reply squashes by no more than this does.
 const ONE_LINE = 22 + 24;
+// The lab duet's bubble pops out of its tail corner, as a message does on iOS: from half its size to a
+// little past its own and back, while it shows over its first frames.
+const POP_MS = 350;
+const POP_FROM = 0.5;
+const POP_SHOW_MS = 80;
+const POP_ORIGIN = { left: "0% 100%", right: "100% 100%" } as const;
 
 // A reply enters the way a sent message does, mirrored: it rises from the composer's top edge on the
 // push curve, fills in, and sharpens from soft on the same clock. Rows of a batch wait their turn.
@@ -73,6 +80,7 @@ export function ComposerEmerge({
   rise = false,
   bloom = false,
   morph = false,
+  pop,
   delay = 0,
   leaving = false,
   gone = false,
@@ -84,6 +92,8 @@ export function ComposerEmerge({
   // The reply's bubble grows out of the waiting row's surface (useReplyMorph), which is its whole
   // entrance: the row is there from its first frame and neither fills in nor sharpens on top of it.
   morph?: boolean;
+  // The lab duet: the bubble grows from the corner its tail would be on instead of filling in.
+  pop?: keyof typeof POP_ORIGIN;
   delay?: number;
   leaving?: boolean;
   gone?: boolean;
@@ -172,6 +182,13 @@ export function ComposerEmerge({
     }
     if (morph) return { opacity: 1, transform: [{ translateY: lift.get() - shift.get() }, { scaleY: 1 }] };
     const since = elapsed.get();
+    if (pop) {
+      const grown = curveAt(CHAT_CURVE.pop, Math.max(0, since) / POP_MS);
+      return {
+        opacity: since < 0 ? 0 : Math.min(1, since / POP_SHOW_MS),
+        transform: [{ translateY: lift.get() - shift.get() }, { scale: POP_FROM + (1 - POP_FROM) * grown }],
+      };
+    }
     const soft = SHARPEN(Math.min(1, Math.max(0, since) / SEND_SHARPEN_MS));
     const from = squashFrom.get();
     return {
@@ -180,7 +197,11 @@ export function ComposerEmerge({
     };
   });
   const content = (
-    <Animated.View style={[{ transformOrigin: rise ? "50% 50%" : "0% 0%" }, contentStyle]}>{children}</Animated.View>
+    <Animated.View
+      style={[{ transformOrigin: pop && rise ? POP_ORIGIN[pop] : rise ? "50% 50%" : "0% 0%" }, contentStyle]}
+    >
+      {children}
+    </Animated.View>
   );
   return (
     <Animated.View ref={anchorRef} collapsable={false} exiting={exiting} style={gone ? GONE : undefined}>

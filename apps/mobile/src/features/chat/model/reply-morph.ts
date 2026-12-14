@@ -229,38 +229,6 @@ export function morphClipShifts(clip: MorphInsets): MorphShift[] {
   return shifts;
 }
 
-// The duet's reply, as recorded: its grey pill widens into the bubble on CSS ease while the dots fade,
-// and the words come in over the second half, when the bubble is already most of its size.
-export const DUET_WORDS_FROM = 0.5;
-
-export function duetGrowth(progress: number): number {
-  "worklet";
-  return curveAt(CHAT_CURVE.ease, clamp01(progress));
-}
-
-export function duetLabelOpacity(progress: number): number {
-  "worklet";
-  return 1 - clamp01(progress / DUET_WORDS_FROM);
-}
-
-export function duetWordsOpacity(progress: number): number {
-  "worklet";
-  return clamp01((progress - DUET_WORDS_FROM) / (1 - DUET_WORDS_FROM));
-}
-
-export function duetShape(
-  start: MorphStart,
-  now: MorphSize,
-  progress: number,
-  pillRadius: number,
-  bubbleRadius: number,
-): MorphShape {
-  "worklet";
-  const growth = duetGrowth(progress);
-  const frame = morphFrame(morphInsetsNow(start, now), growth, growth);
-  return { ...frame, radius: morphRadius(pillRadius, bubbleRadius, growth, now.height - frame.top - frame.bottom) };
-}
-
 // A status surface never narrows while its task runs: a shorter label keeps the widest width so far.
 export function pillMinWidth(kept: number, measured: number): number {
   return measured > kept + 0.5 ? measured : kept;

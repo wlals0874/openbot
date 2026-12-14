@@ -38,6 +38,7 @@ import { attentionKey } from "../agents/agent-runtime-snapshot";
 import { useAgents } from "../agents/agents-context";
 import { useChannels } from "../channels/channels-context";
 import { useServers } from "../servers/servers-context";
+import { noteLicenseReminderSend } from "../settings/license-reminder";
 import { notifyTeamTyping } from "../team/team-typing";
 import { useWindowPage } from "../window/window-page-context";
 import { takeAttachmentKinds } from "./attachment-analytics";
@@ -129,7 +130,7 @@ const Conversation = createSimpleContext({
   name: "Conversation",
   init: () => {
     const windowPage = useWindowPage();
-    const { appFocused, chatWindow } = usePlatform();
+    const { appFocused, chatWindow, landingPreview } = usePlatform();
     const { activeServerId, activeServer } = useServers();
     const { agentChatsToMarkRead, agentChatsToRetryRead, autoReadAgentMessages } = useAgentReadTracking();
     const scopeIsCurrent = createScopeGuard();
@@ -169,11 +170,14 @@ const Conversation = createSimpleContext({
       const auth = centralAuth();
       return auth.status === "signed_in" ? auth.user.id : null;
     });
-    createEffect(signedInAccount, (account, previous) => {
-      if (previous === undefined || account === previous) return;
-      prefetchedConversationPages.clear();
-      if (account) clearUiErrors(currentText().t("chat.errorStatus.readState"));
-    });
+    createEffect(
+      () => ({ account: signedInAccount(), readError: currentText().t("chat.errorStatus.readState") }),
+      ({ account, readError }, previous) => {
+        if (!previous || account === previous.account) return;
+        prefetchedConversationPages.clear();
+        if (account) clearUiErrors(readError);
+      },
+    );
 
     const [conversations, writeConversations] = createStore<Record<string, ConversationState>>({});
     const rawAgentMessageBodies = new Map<string, string>();
@@ -1224,7 +1228,7 @@ const Conversation = createSimpleContext({
     ): Promise<AgentSendMessageResult> {
       const agentId = target?.agentId ?? activeAgent()?.id;
       const serverId = target?.serverId ?? activeServerId();
-      if (!agentId || (!body.trim() && attachmentDraftIds.length === 0))
+      if (!agentId || (!body.trim() && attachmentDraftIds.length === 0 && !voiceRecordingDraftId))
         return { error: currentText().t("chat.errorStatus.send") };
       return sendMessageToAgent(
         agentId,
@@ -1259,7 +1263,9 @@ const Conversation = createSimpleContext({
           ...(voiceRecordingDraftId ? { voiceRecordingDraftId } : {}),
         };
         noteAgentRequest(serverId, agentId);
+        const sender = signedInAccount();
         const receipt = await conversationPort().agent.sendMessage(input, serverId);
+        if (!landingPreview) noteLicenseReminderSend(sender, serverId);
         const errorKey = agentConversationKey(serverId, agentId);
         setUiErrors((current) => ({ ...current, [errorKey]: [] }));
         analytics.track("message_send", {
@@ -1438,21 +1444,22 @@ const Conversation = createSimpleContext({
       }
     }
 
-    const messagePins: ConversationMessagePins = {
-      list: (agentId) => conversationPort().agent.listPinnedMessages(agentId, activeServerId()),
-      set: (input) => conversationPort().agent.setMessagePinned(input, activeServerId()),
-      subscribe: (agentId, changed) => {
-        const serverId = activeServerId();
-        return conversationPort().agent.onScopedEvent((scoped) => {
-          if (
-            scoped.serverId === serverId &&
-            scoped.event.type === "message-pins-changed" &&
-            scoped.event.agentId === agentId
-          )
-            changed();
-        });
-      },
-    };
+    const messagePins = createMemo<ConversationMessagePins>(() => {
+      const serverId = activeServerId();
+      return {
+        list: (agentId) => conversationPort().agent.listPinnedMessages(agentId, serverId),
+        set: (input) => conversationPort().agent.setMessagePinned(input, serverId),
+        subscribe: (agentId, changed) =>
+          conversationPort().agent.onScopedEvent((scoped) => {
+            if (
+              scoped.serverId === serverId &&
+              scoped.event.type === "message-pins-changed" &&
+              scoped.event.agentId === agentId
+            )
+              changed();
+          }),
+      };
+    });
 
     async function deleteAgentMessage(
       agentId: string,

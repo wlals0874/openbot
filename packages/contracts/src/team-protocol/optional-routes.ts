@@ -66,6 +66,7 @@ import { CHAT_HISTORY_CODECS } from "./chat-history-v1";
 import { CLAUDE_COMPACT_WINDOW_CODECS } from "./claude-compact-window-v1";
 import { CLAUDE_USER_SETUP_CODECS } from "./claude-user-setup-v1";
 import { CLIENT_BROWSER_CODECS } from "./client-browser-v1";
+import { CLIENT_COMPUTER_CODECS } from "./client-computer-v1";
 import { COMPUTER_ACTIVITY_CODECS } from "./computer-activity-v1";
 import { CONNECTORS_CODECS } from "./connectors-v1";
 import { CONTEXT_COMPACT_CODECS } from "./context-compact-v1";
@@ -123,6 +124,7 @@ import { MCP_SIGN_IN_APP_CODECS } from "./mcp-sign-in-app-v1";
 import { MCP_SIGN_IN_CODECS } from "./mcp-sign-in-v1";
 import { MEDIA_APPROVAL_CHOICE_CODECS } from "./media-approval-choice-v1";
 import { MEDIA_APPROVAL_CREDITS_CODECS } from "./media-approval-credits-v1";
+import { MEMBER_MESSAGE_STATS_CODECS } from "./member-message-stats-v1";
 import { MEMORY_REVIEW_CODECS } from "./memory-review-v1";
 import { MESSAGE_DELETE_CODECS } from "./message-delete-v1";
 import { MESSAGE_PINS_CODECS } from "./message-pins-v1";
@@ -167,6 +169,7 @@ import { ANDROID_PUSH_NOTIFICATIONS_CODECS } from "./push-notifications-android-
 import { PUSH_NOTIFICATIONS_CODECS } from "./push-notifications-v1";
 import { REMOTE_CHAT_CONTENT_CODECS } from "./remote-chat-content-v1";
 import { teamRoutePathname } from "./route-pathname";
+import { ROUTINE_CALENDAR_CODECS } from "./routine-calendar-v1";
 import { ROUTINE_CHECK_SCRIPTS_CODECS } from "./routine-check-scripts-v1";
 import { ROUTINE_FLOW_STOP_CODECS } from "./routine-flow-stop-v1";
 import { ROUTINE_FLOWS_CODECS } from "./routine-flows-v1";
@@ -199,6 +202,7 @@ import { VAULT_V2_CODECS } from "./vault-v2";
 import { VAULT_V3_CODECS } from "./vault-v3";
 import { VAULT_V4_CODECS } from "./vault-v4";
 import { VOICE_AGENT_PREPARE_CODEC, VOICE_AGENT_PREPARE_ROUTE } from "./voice-agent-prepare-v1";
+import { VOICE_MESSAGE_AUDIO_CODECS } from "./voice-message-audio-v1";
 import { VOICE_TRANSCRIPTION_CODECS } from "./voice-transcription-v1";
 import { WATCH_RELAY_CODECS } from "./watch-relay-v1";
 import { WEBHOOK_AGENT_SECRET_CODECS } from "./webhook-agent-secret-v1";
@@ -271,6 +275,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...REMOTE_CHAT_CONTENT_CODECS,
   ...PROMPT_CACHE_TTL_CODECS,
   ...MODEL_STEERING_CODECS,
+  ...VOICE_MESSAGE_AUDIO_CODECS,
   ...AGENT_MODEL_INPUTS_CODECS,
   ...PROVIDER_MODEL_SOURCE_CODECS,
   ...MODEL_VISIBILITY_CODECS,
@@ -423,6 +428,7 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...GEMINI_LIVE_VOICE_CODECS,
   ...VOICE_TRANSCRIPTION_CODECS,
   ...CLIENT_BROWSER_CODECS,
+  ...CLIENT_COMPUTER_CODECS,
   ...BROWSER_PROFILES_CODECS,
   ...WORKFLOWS_CODECS,
   ...CRM_CODECS,
@@ -456,8 +462,10 @@ const CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
   ...INSTANCE_TRANSFER_CHUNKS_CODECS,
   ...INSTANCE_TRANSFER_FULL_COPY_CODECS,
   ...INSTANCE_TRANSFER_LARGE_CODECS,
+  ...MEMBER_MESSAGE_STATS_CODECS,
   ...SERVER_RECAP_CODECS,
   ...AGENT_THREAD_UNREAD_CODECS,
+  ...ROUTINE_CALENDAR_CODECS,
 ]);
 
 export function optionalRouteCodec(path: string): OptionalRouteCodec | undefined {

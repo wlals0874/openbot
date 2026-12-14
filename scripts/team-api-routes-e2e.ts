@@ -60,6 +60,7 @@ import {
   decodeHostProviderAccountModels,
   decodeHostProviderAccountPools,
   decodeHostProviderAccounts,
+  decodeHostProviderAccountUsage,
   decodeHostWhatsAppAgentOverview,
   decodeHostWhatsAppLinkState,
   decodeHostWhatsAppOverview,
@@ -99,6 +100,7 @@ import {
   type QueueSnapshot,
   ROUTINE_QUIET_ANSWER_ITEM_TYPE,
   type Routine,
+  type RoutineCalendarOwner,
   type RoutineResultConnectionOption,
   type RoutineResultDestination,
   SERVER_RECAP_EDITION,
@@ -124,6 +126,7 @@ import {
   type WhatsAppWorkingMessageList,
   WORKFLOW_BUILDER_AGENT_ID,
   withHostProviderAccountModels,
+  withoutWorkflowBuilder,
   withWhatsAppEveryMessage,
   withWhatsAppReadOnly,
   withWhatsAppStatusReactions,
@@ -336,6 +339,12 @@ import {
   type ClientBrowserCommandEvent,
   clientBrowserCommandEvent,
 } from "@openbot/contracts/team-protocol/client-browser-v1";
+import {
+  CLIENT_COMPUTER_CAPABILITY,
+  CLIENT_COMPUTER_ROUTES,
+  type ClientComputerCommandEvent,
+  clientComputerEvent,
+} from "@openbot/contracts/team-protocol/client-computer-v1";
 import { TEAM_CLIENT_KIND_HEADER, type TeamClientUseKind } from "@openbot/contracts/team-protocol/client-kind-v1";
 import { CODEX_API_KEY_CAPABILITY } from "@openbot/contracts/team-protocol/codex-api-key-v1";
 import {
@@ -523,6 +532,11 @@ import {
   MEDIA_APPROVAL_CREDITS_CODECS,
   MEDIA_APPROVAL_CREDITS_ROUTES,
 } from "@openbot/contracts/team-protocol/media-approval-credits-v1";
+import {
+  decodeMemberMessageStats,
+  MEMBER_MESSAGE_STATS_CAPABILITY,
+  MEMBER_MESSAGE_STATS_ROUTE,
+} from "@openbot/contracts/team-protocol/member-message-stats-v1";
 import { MEMORY_REVIEW_CAPABILITY, MEMORY_REVIEW_ROUTES } from "@openbot/contracts/team-protocol/memory-review-v1";
 import { MESSAGE_DELETE_CAPABILITY, MESSAGE_DELETE_ROUTES } from "@openbot/contracts/team-protocol/message-delete-v1";
 import { MESSAGE_PINS_CAPABILITY, MESSAGE_PINS_ROUTES } from "@openbot/contracts/team-protocol/message-pins-v1";
@@ -641,6 +655,11 @@ import {
   REMOTE_CHAT_CONTENT_ROUTES,
 } from "@openbot/contracts/team-protocol/remote-chat-content-v1";
 import {
+  decodeRoutineCalendarResponse,
+  ROUTINE_CALENDAR_CAPABILITY,
+  ROUTINE_CALENDAR_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-calendar-v1";
+import {
   ROUTINE_CHECK_SCRIPTS_CAPABILITY,
   ROUTINE_CHECK_SCRIPTS_ROUTES,
 } from "@openbot/contracts/team-protocol/routine-check-scripts-v1";
@@ -716,6 +735,10 @@ import { VAULT_V2_CAPABILITY, VAULT_V2_ROUTES } from "@openbot/contracts/team-pr
 import { VAULT_V3_CAPABILITY, VAULT_V3_ROUTES } from "@openbot/contracts/team-protocol/vault-v3";
 import { VAULT_V4_CAPABILITY, VAULT_V4_ROUTES } from "@openbot/contracts/team-protocol/vault-v4";
 import {
+  VOICE_MESSAGE_AUDIO_CAPABILITY,
+  VOICE_MESSAGE_AUDIO_ROUTES,
+} from "@openbot/contracts/team-protocol/voice-message-audio-v1";
+import {
   VOICE_AGENT_PREPARE_CAPABILITY,
   VOICE_AGENT_PREPARE_ROUTE,
 } from "@openbot/contracts/team-protocol/voice-agent-prepare-v1";
@@ -765,10 +788,12 @@ import { translateFor } from "@openbot/i18n";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger } from "@openbot/logging";
 import { planLimitRows } from "@openbot/team-client/plan-limits";
+import { buildRoutineCalendar } from "@openbot/team-client/routine-calendar";
 import { RoutineInputError } from "@openbot/team-client/routine-schedule";
 import { Deferred, Effect } from "effect";
 import { strToU8, unzipSync, zipSync } from "fflate";
 import { runClientBrowserTool, withClientTabs } from "../src/backend/agent/client-browser-tools";
+import { runUserComputerTool } from "../src/backend/agent/client-computer-tools";
 import { compactsOnRequest } from "../src/backend/agent/context-compaction";
 import {
   type DashboardPageRoutine,
@@ -839,6 +864,7 @@ import {
   createClaudeUserSetupPreferenceStore,
 } from "../src/main/claude-user-setup-preference-store";
 import { ClientBrowserHub } from "../src/main/client-browser-hub";
+import { ClientComputerHub } from "../src/main/client-computer-hub";
 import {
   contextCompactionSizesControl,
   createContextCompactionSizesPreferenceStore,
@@ -881,6 +907,7 @@ import {
   createPromptSuggestionsPreferenceStore,
   promptSuggestionsControl,
 } from "../src/main/prompt-suggestions-preference-store";
+import { createVoiceAudioPreferenceStore, voiceAudioControl } from "../src/main/voice-audio-preference-store";
 import { ProviderAccountsHost } from "../src/main/provider-accounts-host";
 import { ProviderCredentialStore } from "../src/main/provider-credential-store";
 import {
@@ -911,6 +938,7 @@ import type {
 } from "../src/main/team-api/dependencies";
 import { isPeerHiddenProvider } from "../src/main/team-api/provider-visibility";
 import { WEBRTC_FRAME_BODY_BUDGET } from "../src/main/team-api/request-helpers";
+import { visiblePeerChannelsByIds } from "../src/main/team-api/route-channels";
 import type { TeamApiGeminiLiveVoice } from "../src/main/team-api/route-gemini-live-voice";
 import { peerSidebarPins } from "../src/main/team-api/route-sidebar-pins";
 import { TeamApiServer } from "../src/main/team-api-server";
@@ -918,6 +946,8 @@ import { TeamStore } from "../src/main/team-store";
 import { VaultService } from "../src/main/vault-service";
 import { VaultStore } from "../src/main/vault-store";
 import { VoiceOperationError } from "../src/main/voice-model-service";
+import { visibleWatchChannels } from "../src/main/watch-relay-commands";
+import { CODEX_FILE_CHANGE_PATH, codexFileChangeApproval } from "./file-change-approval-target-e2e";
 import { emptyInstanceTransferService } from "./instance-transfer-e2e-fixture";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/team-api-routes-e2e");
@@ -1165,6 +1195,15 @@ const FAST_MODE_MODELS: AgentModelOption[] = [
     defaultReasoningEffort: "medium",
     supportedReasoningEfforts: ["medium"],
     steersTurns: true,
+  },
+  {
+    provider: "acp",
+    id: "hearing-agent/default",
+    name: "Hearing agent",
+    description: "",
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: ["medium"],
+    hearsAudio: true,
   },
   {
     provider: "acp",
@@ -1991,6 +2030,10 @@ const fakeAgents: TeamApiAgents = {
     }),
   getAnalytics: unused("getAnalytics"),
   getHostAnalytics: unused("getHostAnalytics"),
+  getMemberMessageStats: (senderIds) => {
+    record("getMemberMessageStats", senderIds);
+    return Effect.succeed({ firstSentAt: "2026-10-01T10:00:00.000Z", sentCount: 24 });
+  },
   getServerRecap: (timeZone, person, hiddenAgentIds = [], people = []) => {
     record("getServerRecap", timeZone, person, hiddenAgentIds, people);
     return Effect.succeed({
@@ -2115,7 +2158,10 @@ const fakeAgents: TeamApiAgents = {
   },
   deleteRoutine: unused("deleteRoutine"),
   testRoutine: unused("testRoutine"),
-  listRoutineRuns: unused("listRoutineRuns"),
+  listRoutineRuns: (input) => {
+    record("listRoutineRuns", input);
+    return [];
+  },
   listChannelMemories: unused("listChannelMemories"),
   createChannelMemory: unused("createChannelMemory"),
   updateChannelMemory: unused("updateChannelMemory"),
@@ -2160,7 +2206,10 @@ const fakeAgents: TeamApiAgents = {
   },
   deleteChannelRoutine: unused("deleteChannelRoutine"),
   testChannelRoutine: unused("testChannelRoutine"),
-  listChannelRoutineRuns: unused("listChannelRoutineRuns"),
+  listChannelRoutineRuns: (input) => {
+    record("listChannelRoutineRuns", input);
+    return [];
+  },
   setAvatar: unused("setAvatar"),
   resolveAvatar: unused("resolveAvatar"),
   readConversation: unused("readConversation"),
@@ -2189,6 +2238,7 @@ const fakeAgents: TeamApiAgents = {
       ],
       readState: { unreadCount: 0, firstUnreadMessageId: null, throughMessageId: "quiet-report" },
     }),
+  readConversationMetadataFor: unused("readConversationMetadataFor"),
   readConversationPageFor: (agentId, memberId, anchor, limit, options, purpose) => {
     record("readConversationPageFor", agentId, memberId, anchor, limit, options, purpose);
     const shown = anchor?.type === "around" && anchor.messageId !== "message-gone";
@@ -2265,7 +2315,14 @@ const fakeAgents: TeamApiAgents = {
     });
   },
   listWorkspaceDirectory: unused("listWorkspaceDirectory"),
-  sendMessage: unused("sendMessage"),
+  sendMessage: (input, sender) =>
+    Effect.sync(() => {
+      record("sendMessage", input, sender);
+      return {
+        messageId: "message-voice",
+        deliveries: [{ id: "delivery-voice", recipientAgentId: input.agentId, status: "queued", position: 1 }],
+      };
+    }),
   setMessageReaction: (input, sender) =>
     Effect.sync(() => {
       record("setMessageReaction", input, sender);
@@ -2367,6 +2424,10 @@ const fakeAgents: TeamApiAgents = {
   },
   pendingApproval: (requestId) => {
     record("pendingApproval", requestId);
+    if (requestId === "codex-file-change") {
+      const approval = codexFileChangeApproval(requestId);
+      return approval && { ...approval, agentId: "agent-ada", threadId: "thread-ada" };
+    }
     if (requestId === 7)
       return {
         requestId: 7,
@@ -3289,6 +3350,7 @@ class ObservedClientBrowserHub extends ClientBrowserHub {
 }
 
 const clientBrowser = new ObservedClientBrowserHub({ commandMs: 1_500, presenceMs: 60_000, reconnectMs: 3_000 });
+const clientComputer = new ClientComputerHub({ presenceMs: 60_000, reconnectMs: 3_000, waitMs: () => 1_500 });
 
 const liveVoiceListeners = new Set<(event: VoiceLiveEvent, memberId: string | null) => void>();
 let liveVoiceStarts = 0;
@@ -3820,6 +3882,11 @@ try {
         };
       }),
   };
+  const voiceAudio = voiceAudioControl(
+    createVoiceAudioPreferenceStore(join(root, "voice-audio.json")),
+    () => FAST_MODE_MODELS,
+    () => record("voiceAudioChanged"),
+  );
   const googleAppsAllowance = new GoogleAppsAllowance({
     path: join(root, "google-apps-usage.json"),
     now: () => googleAppsNow,
@@ -3926,6 +3993,7 @@ try {
         },
         busyMessageMode: { get: () => ({ mode: "queue" }) },
         agentDefaults: { get: () => DEFAULT_AGENT_DEFAULTS },
+        voiceAudio,
         mcpAccess: {
           revision: () => 0,
           get: (mcpServerId) => memorySourceAccess.get(mcpServerId) ?? DEFAULT_MCP_SERVER_ACCESS,
@@ -4057,6 +4125,7 @@ try {
       promptSuggestions: promptSuggestionsControl(
         createPromptSuggestionsPreferenceStore(join(root, "prompt-suggestions.json")),
       ),
+      voiceAudio,
       claudeCompactWindow,
       contextCompactionSizes,
       mediaApprovalCredits: mediaApprovalCreditsControl(
@@ -4269,6 +4338,7 @@ try {
     geminiLive,
     voiceTranscription,
     clientBrowser,
+    clientComputer,
     storage: {
       usage: (input) =>
         Effect.sync(() => {
@@ -4333,7 +4403,18 @@ try {
             codexLiveVoiceAccount = accountId;
             return accountModelsStatus();
           }),
-        getProviderAccountUsage: unused("providerAccounts.getProviderAccountUsage"),
+        getProviderAccountUsage: () =>
+          Effect.succeed({
+            limits: [
+              {
+                id: "antigravity",
+                accountId: ULTRA_ACCOUNT,
+                primary: null,
+                secondary: { usedPercent: 40, windowDurationMins: 10_080, resetsAt: 4_000_000_000 },
+              },
+              { id: "antigravity", accountId: FREE_ACCOUNT, primary: null, secondary: null, readFailed: true },
+            ],
+          }),
         listAgents: () => [],
         updateAgent: unused("providerAccounts.updateAgent"),
         signInProviderAccountOnHost: unused("providerAccounts.signInProviderAccountOnHost"),
@@ -7319,6 +7400,39 @@ try {
   }
 
   {
+    const read = (capabilities: string[]) =>
+      call("POST", PROVIDER_ACCOUNTS_ROUTES.usage, {
+        token: adaToken,
+        json: {},
+        capabilities,
+        protocol: TEAM_PROTOCOL_V9,
+      });
+    const decode = (response: { status: number; body: unknown }) =>
+      decodeHostProviderAccountUsage(
+        PROVIDER_ACCOUNTS_CODECS.get(PROVIDER_ACCOUNTS_ROUTES.usage)?.response(response.status, response.body),
+      );
+    const plain = await read([PROVIDER_ACCOUNTS_CAPABILITY]);
+    const withFlag = await read([PROVIDER_ACCOUNTS_CAPABILITY, TEAM_USAGE_READ_FAILED_CAPABILITY]);
+    const expected = [
+      {
+        id: "antigravity",
+        accountId: ULTRA_ACCOUNT,
+        primary: null,
+        secondary: { usedPercent: 40, windowDurationMins: 10_080, resetsAt: 4_000_000_000 },
+      },
+      { id: "antigravity", accountId: FREE_ACCOUNT, primary: null, secondary: null },
+    ];
+    check(
+      "the account usage route answers with its frozen fields when an added account has no usage reading, with and without usage-read-failed-v1",
+      plain.status === 200 &&
+        withFlag.status === 200 &&
+        isDeepStrictEqual(decode(plain).limits, expected) &&
+        isDeepStrictEqual(decode(withFlag).limits, expected),
+      [summary(plain), summary(withFlag)],
+    );
+  }
+
+  {
     const v9 = { capabilities: [PROVIDER_ACCOUNT_POOL_CAPABILITY], protocol: TEAM_PROTOCOL_V9 };
     const compatibility = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
     const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: 8 });
@@ -7963,6 +8077,28 @@ try {
       list(field(compatibility.body, "capabilities")).includes(SERVER_RECAP_CAPABILITY) &&
         !list(field(older.body, "capabilities")).includes(SERVER_RECAP_CAPABILITY),
       [summary(compatibility), summary(older)],
+    );
+    const unsupportedStats = await call("POST", MEMBER_MESSAGE_STATS_ROUTE, { token: bobToken, json: {} });
+    const stats = await call("POST", MEMBER_MESSAGE_STATS_ROUTE, {
+      token: bobToken,
+      json: { memberId: adaId },
+      capabilities: [MEMBER_MESSAGE_STATS_CAPABILITY],
+    });
+    const accountId = store.getMemberAccountId(bobId);
+    check(
+      "Only the signed-in member can read their message count and first send date with member-message-stats-v1",
+      list(field(compatibility.body, "capabilities")).includes(MEMBER_MESSAGE_STATS_CAPABILITY) &&
+        !list(field(older.body, "capabilities")).includes(MEMBER_MESSAGE_STATS_CAPABILITY) &&
+        unsupportedStats.status === 404 &&
+        stats.status === 200 &&
+        isDeepStrictEqual(callsOf("getMemberMessageStats"), [
+          [accountId ? [bobId, `local-user:${accountId}`] : [bobId]],
+        ]) &&
+        isDeepStrictEqual(decodeMemberMessageStats(stats.body), {
+          firstSentAt: "2026-10-01T10:00:00.000Z",
+          sentCount: 24,
+        }),
+      [summary(unsupportedStats), summary(stats), callsOf("getMemberMessageStats")],
     );
     const request = { year: SERVER_RECAP_EDITION.year };
     hostReaderId = adaId;
@@ -9897,6 +10033,180 @@ try {
       "the channel delete route on a host without channels gets 400 channelsUnsupported",
       errorIs(channel, 400, sourceText("error.team.channelsUnsupported")),
       summary(channel),
+    );
+  }
+
+  {
+    const voiceCapabilities = [AGENT_HIDDEN_CAPABILITY, VOICE_MESSAGE_AUDIO_CAPABILITY];
+    const voiceV10 = { capabilities: voiceCapabilities, protocol: TEAM_PROTOCOL_V10 };
+    const voiceSender = { id: bobId, name: "Bob" };
+    const compatibility = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V10 });
+    const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
+    const unsupported = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.models, {
+      token: bobToken,
+      json: {},
+      capabilities: [AGENT_HIDDEN_CAPABILITY],
+      protocol: TEAM_PROTOCOL_V10,
+    });
+    check(
+      "the host advertises voice-message-audio-v1 to a protocol 10 peer only, and a client without it gets 400",
+      list(field(compatibility.body, "capabilities")).includes(VOICE_MESSAGE_AUDIO_CAPABILITY) &&
+        older.status === 200 &&
+        !list(field(older.body, "capabilities")).includes(VOICE_MESSAGE_AUDIO_CAPABILITY) &&
+        errorIs(unsupported, 400, sourceText("error.team.voiceAudioUnsupported")),
+      [summary(compatibility), summary(older), summary(unsupported)],
+    );
+    agents.splice(0, 1, agent("agent-ada", "Ada", "acp", "hearing-agent/default"));
+    const hearingOff = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.models, { token: bobToken, json: {}, ...voiceV10 });
+    const sendsWhileOff = callsOf("sendMessage").length;
+    const offSend = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-ada", text: "Hello", voiceRecordingDraftId: "draft-voice" },
+      ...voiceV10,
+    });
+    check(
+      "the host refuses a voice recording while the switch of the agent's provider is off, and sends nothing",
+      errorIs(offSend, 400, sourceText("error.team.voiceAudioUnsupported")) &&
+        callsOf("sendMessage").length === sendsWhileOff,
+      summary(offSend),
+    );
+    const settingBefore = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.settings, {
+      token: adaToken,
+      json: {},
+      ...voiceV10,
+    });
+    const memberSettings = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.settings, {
+      token: bobToken,
+      json: {},
+      ...voiceV10,
+    });
+    const memberUpdate = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.update, {
+      token: bobToken,
+      json: { provider: "acp", enabled: true },
+      ...voiceV10,
+    });
+    const badUpdate = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.update, {
+      token: adaToken,
+      json: { provider: "acp", enabled: true, extra: 1 },
+      ...voiceV10,
+    });
+    const changesBefore = callsOf("voiceAudioChanged").length;
+    const turnedOn = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.update, {
+      token: adaToken,
+      json: { provider: "acp", enabled: true },
+      ...voiceV10,
+    });
+    const savedVoiceAudio = parseJson(readFileSync(join(root, "voice-audio.json"), "utf8"));
+    check(
+      "voice as audio is off by default, only an admin reads or sets it (403 for a member, 400 for an unknown field), and the host saves the change and reports it",
+      hearingOff.status === 200 &&
+        isDeepStrictEqual(hearingOff.body, { models: [] }) &&
+        isDeepStrictEqual(settingBefore.body, { available: ["acp"], enabled: [] }) &&
+        memberSettings.status === 403 &&
+        memberUpdate.status === 403 &&
+        badUpdate.status === 400 &&
+        isDeepStrictEqual(turnedOn.body, { available: ["acp"], enabled: ["acp"] }) &&
+        isDeepStrictEqual(savedVoiceAudio, { version: 1, providers: ["acp"] }) &&
+        callsOf("voiceAudioChanged").length === changesBefore + 1,
+      [
+        summary(hearingOff),
+        summary(settingBefore),
+        summary(memberSettings),
+        summary(memberUpdate),
+        summary(badUpdate),
+        summary(turnedOn),
+      ],
+    );
+    const hearing = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.models, { token: bobToken, json: {}, ...voiceV10 });
+    const released = await call("GET", TEAM_API_ROUTES.agents.models, { token: bobToken, ...voiceV10 });
+    check(
+      "a member reads only the models that hear audio, and the released model list does not carry hearsAudio",
+      hearing.status === 200 &&
+        isDeepStrictEqual(hearing.body, { models: [{ provider: "acp", id: "hearing-agent/default" }] }) &&
+        released.status === 200 &&
+        list(released.body).some((model) => field(model, "id") === "hearing-agent/default") &&
+        list(released.body).every((model) => field(model, "hearsAudio") === undefined),
+      [summary(hearing), summary(released)],
+    );
+    const voiceSends = () => callsOf("sendMessage").slice(sendsBefore);
+    const sendsBefore = callsOf("sendMessage").length;
+    const sent = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: {
+        agentId: "agent-ada",
+        text: "Hello from my voice",
+        voiceRecordingDraftId: "draft-voice",
+        clientMessageId: "client-voice",
+      },
+      ...voiceV10,
+    });
+    const audioOnly = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-ada", text: "", voiceRecordingDraftId: "draft-voice-only" },
+      ...voiceV10,
+    });
+    check(
+      "a member sends a voice recording with its transcript, or with no text, as the sender",
+      sent.status === 202 &&
+        field(sent.body, "messageId") === "message-voice" &&
+        audioOnly.status === 202 &&
+        isDeepStrictEqual(voiceSends(), [
+          [
+            {
+              agentId: "agent-ada",
+              text: "Hello from my voice",
+              attachmentDraftIds: [],
+              replyToMessageId: null,
+              voiceRecordingDraftId: "draft-voice",
+              clientMessageId: "client-voice",
+            },
+            voiceSender,
+          ],
+          [
+            {
+              agentId: "agent-ada",
+              text: "",
+              attachmentDraftIds: [],
+              replyToMessageId: null,
+              voiceRecordingDraftId: "draft-voice-only",
+            },
+            voiceSender,
+          ],
+        ]),
+      [summary(sent), summary(audioOnly), voiceSends()],
+    );
+    const missing = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-none", text: "", voiceRecordingDraftId: "draft-voice" },
+      ...voiceV10,
+    });
+    const hiddenAgent = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-pi", text: "Hello", voiceRecordingDraftId: "draft-voice" },
+      capabilities: voiceCapabilities,
+      protocol: 6,
+    });
+    accessLevels = { revision: 6, everyone: { "agent-ada": "view" }, roles: [] };
+    const viewOnly = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-ada", text: "", voiceRecordingDraftId: "draft-voice" },
+      ...voiceV10,
+    });
+    accessLevels = { revision: 7, everyone: {}, roles: [] };
+    const deafAgent = await call("POST", VOICE_MESSAGE_AUDIO_ROUTES.send, {
+      token: bobToken,
+      json: { agentId: "agent-oc", text: "Hello", voiceRecordingDraftId: "draft-voice" },
+      ...voiceV10,
+    });
+    agents.splice(0, 1, agent("agent-ada", "Ada", "claude", "claude-sonnet-4-5"));
+    check(
+      "an unknown agent and an agent that the client protocol does not show get 404, a view-only member gets 403, and an agent whose model does not hear audio gets 400",
+      errorIs(missing, 404, sourceText("error.team.agentNotFound")) &&
+        errorIs(hiddenAgent, 404, sourceText("error.team.agentNotFound")) &&
+        errorIs(viewOnly, 403, sourceText("error.team.agentViewOnly")) &&
+        errorIs(deafAgent, 400, sourceText("error.team.voiceAudioUnsupported")) &&
+        voiceSends().length === 2,
+      [summary(missing), summary(hiddenAgent), summary(viewOnly), summary(deafAgent)],
     );
   }
 
@@ -15033,6 +15343,151 @@ try {
         field(alertRow, "unreadCount") === 1 &&
         logged.slice(alertLogStart).every((line) => !line.includes("Team API request failed")),
       [heldSequence, shownSequence, summary(readAfterDelete), summary(readPastHistory), field(alertRow, "unreadCount")],
+    );
+    const mixedChannel = pictures.store.create("channel-mixed-access", {
+      name: "mixed-access",
+      title: "",
+      instructions: "",
+      members: [{ agentId: "agent-ada" }, { agentId: "agent-oc" }],
+      leadAgentId: null,
+    });
+    pictures.store.update(mixedChannel);
+    const postMixed = (id: string, author: ChannelMessage["author"]) =>
+      pictures.store.commit(`mixed:${id}`, {
+        channel: pictures.store.get(mixedChannel.id),
+        messages: [{ ...alert(id, author), channelId: mixedChannel.id }],
+        tasks: [],
+        assignments: [],
+      });
+    postMixed("mixed-member-ask", alertMember);
+    postMixed("mixed-hidden-question", { kind: "agent", id: "agent-ada", name: "Ada" });
+    const mixedPreview = async (token: typeof bobToken) =>
+      field(
+        list((await call("GET", CHANNEL_ROUTES.list, { ...use, token })).body).find(
+          (row) => field(row, "id") === mixedChannel.id,
+        ),
+        "lastMessage",
+      );
+    accessLevels = { revision: 10, everyone: { "agent-ada": "none" }, roles: [] };
+    const memberPreview = await mixedPreview(bobToken);
+    const adminPreview = await mixedPreview(adaToken);
+    const watchPreview = visibleWatchChannels(
+      {
+        listChannels: (memberId, hidden) => pictures.store.list(memberId, false, hidden),
+        channelHiddenAgentIds: () => new Set(["agent-ada"]),
+        latestChannelPreview: (id, hidden) => pictures.store.latestPreviewWithoutAgents(id, hidden),
+      },
+      { id: "member-bob", role: "member" },
+    ).find((channel) => channel.id === mixedChannel.id)?.lastMessage;
+    accessLevels = { revision: 11, everyone: {}, roles: [] };
+    check(
+      "a member who cannot see one agent of a channel gets the newest message that they can see as its preview, on the list and the watch, and an admin gets the agent's message",
+      field(memberPreview, "text") === "mixed-member-ask" &&
+        watchPreview?.text === "mixed-member-ask" &&
+        watchPreview.author?.id === alertMember.id &&
+        field(adminPreview, "text") === "mixed-hidden-question",
+      [memberPreview, watchPreview, adminPreview],
+    );
+    const mixedUnread = async (token: typeof bobToken) =>
+      field(
+        list((await call("GET", CHANNEL_ROUTES.list, { ...use, token })).body).find(
+          (row) => field(row, "id") === mixedChannel.id,
+        ),
+        "unreadCount",
+      );
+    if (typeof bobId !== "string") throw new Error("The member Bob has no member id.");
+    const bobMember = { id: bobId, role: "member" as const };
+    const adaAgentHidden: ReadonlySet<string> = new Set(["agent-ada"]);
+    const syncUnread = (hidden: ReadonlySet<string>) =>
+      visiblePeerChannelsByIds(pictures, bobMember, hidden, [mixedChannel.id])[0]?.unreadCount;
+    const watchUnread = (role: "member" | "admin") =>
+      visibleWatchChannels(
+        {
+          listChannels: (memberId, hidden) => pictures.store.list(memberId, false, hidden),
+          channelHiddenAgentIds: () => adaAgentHidden,
+          latestChannelPreview: (id, hidden) => pictures.store.latestPreviewWithoutAgents(id, hidden),
+        },
+        { id: bobMember.id, role },
+      ).find((channel) => channel.id === mixedChannel.id)?.unreadCount;
+    const unreadOpen = await mixedUnread(bobToken);
+    accessLevels = { revision: 12, everyone: { "agent-ada": "none" }, roles: [] };
+    const unreadClosed = await mixedUnread(bobToken);
+    const unreadAdmin = await mixedUnread(adaToken);
+    const bobPage = await call("POST", CHANNEL_ROUTES.read, {
+      ...use,
+      token: bobToken,
+      json: { channelId: mixedChannel.id },
+    });
+    const bobShown = list(field(bobPage.body, "messages")).length;
+    const unreadSync = syncUnread(adaAgentHidden);
+    const unreadSyncOpen = syncUnread(new Set());
+    const unreadWatch = watchUnread("member");
+    const unreadWatchAdmin = watchUnread("admin");
+    check(
+      "a member's unread count skips the messages of an agent that their role hides, on the list, the sync and the watch, also with a count kept from before the access change, and an admin's count does not change",
+      unreadOpen === 2 &&
+        unreadClosed === 1 &&
+        bobShown === 1 &&
+        unreadAdmin === 2 &&
+        unreadSync === 1 &&
+        unreadSyncOpen === 2 &&
+        unreadWatch === 1 &&
+        unreadWatchAdmin === 2,
+      { unreadOpen, unreadClosed, bobShown, unreadAdmin, unreadSync, unreadSyncOpen, unreadWatch, unreadWatchAdmin },
+    );
+    const bobRead = await call("POST", CHANNEL_ROUTES.command, {
+      ...use,
+      token: bobToken,
+      json: {
+        type: "read",
+        operationId: "mixed-read-hidden",
+        channelId: mixedChannel.id,
+        throughSequence: field(bobPage.body, "throughSequence"),
+      },
+    });
+    const unreadAfterRead = await mixedUnread(bobToken);
+    postMixed("mixed-hidden-later", { kind: "agent", id: "agent-ada", name: "Ada" });
+    const unreadHiddenLater = await mixedUnread(bobToken);
+    const unreadHiddenLaterAdmin = await mixedUnread(adaToken);
+    accessLevels = { revision: 13, everyone: {}, roles: [] };
+    const unreadReopened = await mixedUnread(bobToken);
+    check(
+      "a member who reads a channel while an agent is hidden reads its earlier messages too, a later message of the hidden agent stays out of the count, and it counts once the access comes back",
+      bobRead.status === 200 &&
+        unreadAfterRead === 0 &&
+        unreadHiddenLater === 0 &&
+        unreadHiddenLaterAdmin === 3 &&
+        unreadReopened === 1,
+      { bobRead: summary(bobRead), unreadAfterRead, unreadHiddenLater, unreadHiddenLaterAdmin, unreadReopened },
+    );
+    accessLevels = {
+      revision: 14,
+      everyone: { "agent-ada": "none" },
+      roles: [{ id: "role-staff", name: "Staff", agents: { "agent-ada": "chat" }, memberIds: [bobMember.id] }],
+    };
+    const unreadByRole = await mixedUnread(bobToken);
+    const previewByRole = await mixedPreview(bobToken);
+    accessLevels = { revision: 15, everyone: {}, roles: [] };
+    const carolMember = { id: "member-carol", role: "member" as const };
+    const twoMembers = [0, 1].flatMap(() => [
+      visiblePeerChannelsByIds(pictures, bobMember, adaAgentHidden, [mixedChannel.id])[0],
+      visiblePeerChannelsByIds(pictures, carolMember, new Set(), [mixedChannel.id])[0],
+    ]);
+    check(
+      "a role that grants a hidden agent brings its messages back for that member, and two members with different access read the same channel in turn and each get only their own count and preview",
+      unreadByRole === 1 &&
+        field(previewByRole, "text") === "mixed-hidden-later" &&
+        twoMembers.length === 4 &&
+        twoMembers.every((channel, index) =>
+          index % 2 === 0
+            ? channel?.unreadCount === 0 && channel.lastMessage?.text === "mixed-member-ask"
+            : channel?.unreadCount === 3 && channel.lastMessage?.text === "mixed-hidden-later",
+        ),
+      {
+        unreadByRole,
+        previewByRole,
+        twoMembers: twoMembers.map((channel) => [channel?.unreadCount, channel?.lastMessage?.text]),
+      },
     );
     const multiSelectChannel = pictures.store.create("channel-multi-select", {
       name: "multi-select",
@@ -20189,6 +20644,18 @@ try {
         command.endsWith("r".repeat(5_000)),
       { status: read.status, commandLength: command.length },
     );
+    const fileChange = await call("POST", PENDING_APPROVAL_ROUTES.read, {
+      token: bobToken,
+      ...v9,
+      json: { agentId: "agent-ada", requestId: "codex-file-change" },
+    });
+    check(
+      "a member sees the path that a Codex file change approval asks to change",
+      fileChange.status === 200 &&
+        field(fileChange.body, "approval", "kind") === "file-change" &&
+        field(fileChange.body, "approval", "grantRoot") === CODEX_FILE_CHANGE_PATH,
+      summary(fileChange),
+    );
     const otherAgent = await call("POST", PENDING_APPROVAL_ROUTES.read, {
       token: bobToken,
       ...v9,
@@ -21827,6 +22294,186 @@ try {
   }
 
   {
+    const channels = channelService;
+    const channelPort = channelHost?.port;
+    assert.ok(channels && channelPort, "The channel host of the routine calendar check does not run.");
+    const onCalendar = {
+      base: `http://127.0.0.1:${channelPort}`,
+      protocol: TEAM_PROTOCOL_V10,
+      capabilities: [ROUTINE_CALENDAR_CAPABILITY, CHANNEL_CHATS_CAPABILITY],
+    };
+    const day = 86_400_000;
+    const start = Math.ceil(Date.now() / day) * day + day;
+    const range = (from: number, to: number) => ({
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+    });
+    const future = range(start, start + 3 * day);
+    const runReads = () => callsOf("listRoutineRuns").length + callsOf("listChannelRoutineRuns").length;
+    const readsBefore = runReads();
+
+    const unsupported = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: adaToken,
+      ...onCalendar,
+      capabilities: [CHANNEL_CHATS_CAPABILITY],
+      json: future,
+    });
+    const backwards = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: adaToken,
+      ...onCalendar,
+      json: { from: future.to, to: future.from },
+    });
+    const tooLong = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: adaToken,
+      ...onCalendar,
+      json: range(start, start + 60 * day),
+    });
+    const badLimit = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: adaToken,
+      ...onCalendar,
+      json: { ...future, upcomingRunLimit: 0 },
+    });
+    check(
+      "the routine calendar without the capability gets 400 routineCalendarUnsupported, a range that goes back, is too long or has a bad run limit gets 400 routineCalendarInvalid",
+      errorIs(unsupported, 400, sourceText("error.team.routineCalendarUnsupported")) &&
+        errorIs(backwards, 400, sourceText("error.team.routineCalendarInvalid")) &&
+        errorIs(tooLong, 400, sourceText("error.team.routineCalendarInvalid")) &&
+        errorIs(badLimit, 400, sourceText("error.team.routineCalendarInvalid")),
+      [summary(unsupported), summary(backwards), summary(tooLong), summary(badLimit)],
+    );
+
+    const ownerCalendar = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: owner.sessionToken,
+      ...onCalendar,
+      json: future,
+    });
+    const calendarOf = (body: Json | undefined) => {
+      const calendar = decodeRoutineCalendarResponse(body);
+      assert.ok(calendar, "The host said that the routine calendar is too large.");
+      return calendar;
+    };
+    const decoded = calendarOf(ownerCalendar.body);
+    const archived = channels.store.archivedIds();
+    const owners: RoutineCalendarOwner[] = [
+      ...withoutWorkflowBuilder(fakeAgents.listAgents()).map(
+        (agent): RoutineCalendarOwner => ({ kind: "agent", agentId: agent.id }),
+      ),
+      ...channels.store
+        .ids()
+        .filter((id) => !archived.has(id))
+        .map((channelId): RoutineCalendarOwner => ({ kind: "channel", channelId })),
+    ];
+    const expected = await Effect.runPromise(
+      buildRoutineCalendar({ from: new Date(future.from), to: new Date(future.to) }, new Date(), {
+        owners: () => Effect.succeed(owners),
+        routines: (routineOwner) =>
+          Effect.sync(() =>
+            routineOwner.kind === "agent"
+              ? fakeAgents.listRoutines(routineOwner.agentId)
+              : fakeAgents.listChannelRoutines(routineOwner.channelId),
+          ),
+        runs: () => Effect.succeed([]),
+      }),
+    );
+    const byId = <T extends { id: string }>(values: readonly T[]) =>
+      [...values].sort((left, right) => left.id.localeCompare(right.id));
+    check(
+      "the owner gets the whole calendar of a future range in one request: every agent and channel routine, the webhook routine left out, the scheduled times as a list of numbers, and no history read",
+      ownerCalendar.status === 200 &&
+        decoded.routines.some((routine) => routine.id === "routine-ada") &&
+        decoded.routines.some((routine) => routine.id === "channel-routine-daily") &&
+        !decoded.routines.some((routine) => routine.id === "routine-hook") &&
+        decoded.runs.length > 0 &&
+        list(field(ownerCalendar.body, "history")).length === 0 &&
+        list(field(ownerCalendar.body, "scheduled")).length > 0 &&
+        isDeepStrictEqual(byId(decoded.routines), byId(expected.routines)) &&
+        isDeepStrictEqual(byId(decoded.runs), byId(expected.runs)) &&
+        runReads() === readsBefore,
+      [summary(ownerCalendar), expected.routines.length, expected.runs.length],
+    );
+
+    const historyBefore = callsOf("listRoutineRuns").length;
+    const channelHistoryBefore = callsOf("listChannelRoutineRuns").length;
+    const past = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: owner.sessionToken,
+      ...onCalendar,
+      json: range(start - 4 * day, start),
+    });
+    const limited = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: owner.sessionToken,
+      ...onCalendar,
+      json: { ...future, upcomingRunLimit: 1 },
+    });
+    const limitedRuns = calendarOf(limited.body).runs;
+    const history = callsOf("listRoutineRuns").slice(historyBefore);
+    const channelHistory = callsOf("listChannelRoutineRuns").slice(channelHistoryBefore);
+    check(
+      "a range that starts in the past reads the history of each routine one time on the host, and an upcoming run limit keeps one run of each routine",
+      past.status === 200 &&
+        history.length === decoded.routines.filter((routine) => routine.owner.kind === "agent").length &&
+        channelHistory.length === decoded.routines.filter((routine) => routine.owner.kind === "channel").length &&
+        history.every(([input]) => field(parseJson(JSON.stringify(input)), "limit") === INPUT_LIMITS.routineRunsPage) &&
+        limited.status === 200 &&
+        new Set(limitedRuns.map((run) => run.routineId)).size === limitedRuns.length,
+      [summary(past), history.length, channelHistory.length, summary(limited)],
+    );
+
+    accessLevels = { revision: 40, everyone: { "agent-ada": "none" }, roles: [] };
+    const blocked = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: bobToken,
+      ...onCalendar,
+      json: future,
+    });
+    accessLevels = { revision: 41, everyone: {}, roles: [] };
+    const blockedRoutines = calendarOf(blocked.body).routines;
+    check(
+      "a member without access to an agent gets no routine of that agent and no routine of a channel of only that agent",
+      blocked.status === 200 &&
+        !blockedRoutines.some(
+          (routine) =>
+            (routine.owner.kind === "agent" && routine.owner.agentId === "agent-ada") ||
+            (routine.owner.kind === "channel" && routine.owner.channelId === "channel-once"),
+        ),
+      [summary(blocked)],
+    );
+
+    const releasedChannelRoutines = channelRoutineRecords;
+    const [template] = releasedChannelRoutines;
+    assert.ok(template, "The fake host has no channel routine.");
+    channelRoutineRecords = [
+      ...releasedChannelRoutines,
+      ...Array.from({ length: 12 }, (_, index): ChannelRoutine => {
+        const id = `channel-routine-often-${index}`;
+        return {
+          ...template,
+          id,
+          name: `Often ${index}`,
+          trigger: {
+            ...template.trigger,
+            id: `trigger-${id}`,
+            routineId: id,
+            schedule: { kind: "interval", amount: 3, unit: "minutes", anchorAt: new Date(start).toISOString() },
+          },
+        };
+      }),
+    ];
+    const large = await call("POST", ROUTINE_CALENDAR_ROUTES.calendar, {
+      token: owner.sessionToken,
+      ...onCalendar,
+      json: range(start, start + 44 * day),
+    });
+    channelRoutineRecords = releasedChannelRoutines;
+    check(
+      "a calendar over the WebRTC body budget answers tooLarge with no routines, so the client reads the routines one by one",
+      large.status === 200 &&
+        field(large.body, "tooLarge") === true &&
+        list(field(large.body, "routines")).length === 0 &&
+        decodeRoutineCalendarResponse(large.body) === null,
+      [summary(large)],
+    );
+  }
+
+  {
     const loggedBefore = logged.length;
     const status = await call("GET", TEAM_API_ROUTES.agents.status, { token: bobToken });
     const newLines = logged.slice(loggedBefore);
@@ -22451,6 +23098,279 @@ try {
         sharedAgain,
         closed,
       },
+    );
+  }
+
+  {
+    const v10 = { protocol: TEAM_PROTOCOL_V10, capabilities: [CLIENT_COMPUTER_CAPABILITY] };
+    const compatibility = await call("GET", TEAM_API_ROUTES.compatibility, {
+      protocol: TEAM_PROTOCOL_V10,
+      headers: teamCapabilityHeaders(TEAM_PROTOCOL_V10, TEAM_CURRENT_CAPABILITIES),
+    });
+    const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
+    check(
+      "the host advertises client-computer-v1 to a protocol 10 peer only",
+      decodeTeamProtocolSupportExpanded(compatibility.body).capabilities.includes(CLIENT_COMPUTER_CAPABILITY) &&
+        !list(field(older.body, "capabilities")).includes(CLIENT_COMPUTER_CAPABILITY),
+      [summary(compatibility), summary(older)],
+    );
+    const computer = {
+      id: "machine-bob-mac",
+      name: "bob-mac",
+      platform: "darwin",
+      home: "/Users/bob",
+      shell: "/bin/zsh",
+      access: "ask",
+    };
+    const sharedComputer = (memberId: string) => clientComputer.computers(memberId)[0] ?? null;
+    const unsupported = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      json: { sharing: true, computer },
+    });
+    const badPlatform = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: true, computer: { ...computer, platform: "amiga" } },
+    });
+    const badAccess = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: true, computer: { ...computer, access: "root" } },
+    });
+    const badName = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: true, computer: { ...computer, name: "   " } },
+    });
+    const noId = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: true, computer: { ...computer, id: "" } },
+    });
+    check(
+      "a presence without client-computer-v1, or with a bad platform, access, name or id, shares nothing",
+      errorIs(unsupported, 400, sourceText("error.team.clientComputerUnsupported")) &&
+        badPlatform.status === 400 &&
+        badAccess.status === 400 &&
+        badName.status === 400 &&
+        noId.status === 400 &&
+        sharedComputer(bobId) === null,
+      [summary(unsupported), summary(badPlatform), summary(badAccess), summary(badName), summary(noId)],
+    );
+
+    const openComputerSocket = async (token: string, capabilities: string[]) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${TEAM_API_ROUTES.events}`, [
+        TEAM_PROTOCOL_V1_WEBSOCKET,
+        `openbot-token.${token}`,
+      ]);
+      const events: ClientComputerCommandEvent[] = [];
+      const waiters = new Set<() => void>();
+      let declared = false;
+      socket.addEventListener("message", (message) => {
+        const value = JSON.parse(String(message.data));
+        if (isDynamicRecord(value) && value.type === "chat-colors-changed") declared = true;
+        const event = clientComputerEvent(value);
+        if (event && !("cancel" in event)) events.push(event);
+        for (const wake of waiters) wake();
+      });
+      await new Promise<void>((resolveOpen, reject) => {
+        socket.addEventListener("open", () => resolveOpen(), { once: true });
+        socket.addEventListener("error", () => reject(new Error("The event socket did not open.")), { once: true });
+      });
+      const until = (ready: () => boolean) =>
+        new Promise<boolean>((resolveReady) => {
+          if (ready()) return resolveReady(true);
+          const timer = setTimeout(() => {
+            waiters.delete(wake);
+            resolveReady(false);
+          }, 5_000);
+          const wake = () => {
+            if (!ready()) return;
+            clearTimeout(timer);
+            waiters.delete(wake);
+            resolveReady(true);
+          };
+          waiters.add(wake);
+        });
+      socket.send(
+        JSON.stringify({
+          type: "agent-event-scope",
+          includeConversations: false,
+          capabilities: [CHAT_COLORS_CAPABILITY, ...capabilities],
+        }),
+      );
+      const ready = await until(() => declared);
+      return { socket, events, ready, until };
+    };
+    const bobSocket = await openComputerSocket(bobToken, [CLIENT_COMPUTER_CAPABILITY]);
+    const bobOld = await openComputerSocket(bobToken, []);
+    const adaSocket = await openComputerSocket(adaToken, [CLIENT_COMPUTER_CAPABILITY]);
+    const shared = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: true, computer },
+    });
+    check(
+      "a member shares a computer; the host knows it for that member only",
+      bobSocket.ready &&
+        bobOld.ready &&
+        adaSocket.ready &&
+        shared.status === 200 &&
+        isDeepStrictEqual(sharedComputer(bobId), computer) &&
+        sharedComputer(adaId) === null,
+      [summary(shared), sharedComputer(bobId)],
+    );
+
+    const agent = { id: "agent-ada", name: "Ada" };
+    const runTool = (requesters: string[], args: unknown) =>
+      Effect.runPromise(runUserComputerTool(clientComputer, requesters, agent, args));
+    const text = (result: { contentItems: { type: string; text?: string }[] }) =>
+      result.contentItems.map((item) => item.text ?? "").join("\n");
+    const ran = runTool([bobId], { action: "run", command: "ls -la", cwd: "~/Code" });
+    const delivered = await bobSocket.until(() => bobSocket.events.length === 1);
+    const command = bobSocket.events[0];
+    check(
+      "a run command reaches only the member's own session that reads client-computer-v1",
+      delivered &&
+        isDeepStrictEqual(command && { ...command, id: "" }, {
+          type: "client-computer-command",
+          id: "",
+          agentId: "agent-ada",
+          agentName: "Ada",
+          command: { kind: "run", command: "ls -la", cwd: "~/Code", timeoutMs: 120_000 },
+        }) &&
+        bobOld.events.length === 0 &&
+        adaSocket.events.length === 0,
+      [bobSocket.events, bobOld.events, adaSocket.events],
+    );
+    assert.ok(command, "The computer command did not arrive.");
+    const answer = { id: command.id, ok: true, result: { text: "Exit code: 0\ntotal 0", image: null } };
+    const foreign = await call("POST", CLIENT_COMPUTER_ROUTES.result, { token: adaToken, ...v10, json: answer });
+    const answered = await call("POST", CLIENT_COMPUTER_ROUTES.result, { token: bobToken, ...v10, json: answer });
+    const runResult = await ran;
+    const late = await call("POST", CLIENT_COMPUTER_ROUTES.result, { token: bobToken, ...v10, json: answer });
+    check(
+      "another member cannot answer a computer command; the member's result ends the tool call, and a late result is refused",
+      errorIs(foreign, 404, sourceText("error.team.clientComputerCommandUnknown")) &&
+        answered.status === 200 &&
+        runResult.success &&
+        text(runResult) === "Exit code: 0\ntotal 0" &&
+        errorIs(late, 404, sourceText("error.team.clientComputerCommandUnknown")),
+      [summary(foreign), summary(answered), runResult, summary(late)],
+    );
+
+    const screenshot = runTool([bobId], { action: "screenshot" });
+    await bobSocket.until(() => bobSocket.events.length === 2);
+    const denied = await call("POST", CLIENT_COMPUTER_ROUTES.result, {
+      token: bobToken,
+      ...v10,
+      json: { id: bobSocket.events[1]?.id, ok: false, error: "", code: "denied" },
+    });
+    const deniedResult = await screenshot;
+    const missing = runTool([bobId], { action: "read_file", path: "~/nothing.txt" });
+    await bobSocket.until(() => bobSocket.events.length === 3);
+    await call("POST", CLIENT_COMPUTER_ROUTES.result, {
+      token: bobToken,
+      ...v10,
+      json: { id: bobSocket.events[2]?.id, ok: false, error: "/Users/bob/nothing.txt", code: "not-found" },
+    });
+    const missingResult = await missing;
+    const timedOut = await runTool([bobId], { action: "list_directory", path: "~" });
+    check(
+      "a denied command, a missing file and a command with no answer end the tool call with their own reason",
+      denied.status === 200 &&
+        !deniedResult.success &&
+        text(deniedResult).includes("denied") &&
+        !missingResult.success &&
+        text(missingResult).includes("/Users/bob/nothing.txt") &&
+        !timedOut.success &&
+        isDeepStrictEqual(
+          bobSocket.events.map((event) => event.command.kind),
+          ["run", "screenshot", "read_file", "list_directory"],
+        ),
+      [deniedResult, missingResult, timedOut, bobSocket.events.map((event) => event.command)],
+    );
+
+    const notRequester = await runTool([adaId], { action: "screenshot" });
+    const groupTurn = await runTool([adaId, bobId], { action: "screenshot" });
+    const badArgs = await runTool([bobId], { action: "run" });
+    const unknownAction = await runTool([bobId], { action: "format_disk" });
+    check(
+      "a person who did not request the turn, a turn of many people, a run with no command or an unknown action sends no command",
+      !notRequester.success &&
+        !groupTurn.success &&
+        text(notRequester) === text(groupTurn) &&
+        !badArgs.success &&
+        text(badArgs).startsWith("run needs command") &&
+        !unknownAction.success &&
+        text(unknownAction).startsWith("action must be one of") &&
+        bobSocket.events.length === 4,
+      [notRequester, groupTurn, badArgs, unknownAction],
+    );
+
+    const renameFrom = bobSocket.events.length;
+    const renaming = runTool([bobId], { action: "rename_machine", name: " Work  Mac " });
+    await bobSocket.until(() => bobSocket.events.length === renameFrom + 1);
+    const renameEvent = bobSocket.events[renameFrom];
+    const renameAnswered = await call("POST", CLIENT_COMPUTER_ROUTES.result, {
+      token: bobToken,
+      ...v10,
+      json: {
+        id: renameEvent?.id,
+        ok: true,
+        result: { text: 'Renamed the computer "bob-mac" to "Work Mac".', image: null },
+      },
+    });
+    const renameResult = await renaming;
+    const listed = await runTool([bobId], { action: "list_machines" });
+    check(
+      "rename_machine sends a rename command with the cleaned name, and the host lists the computer with its new name",
+      isDeepStrictEqual(renameEvent?.command, { kind: "rename", name: "Work Mac" }) &&
+        renameAnswered.status === 200 &&
+        renameResult.success &&
+        sharedComputer(bobId)?.name === "Work Mac" &&
+        listed.success &&
+        text(listed).startsWith('"Work Mac" (macOS, home folder /Users/bob') &&
+        bobSocket.events.length === renameFrom + 1,
+      [renameEvent, renameResult, listed],
+    );
+
+    const waitingFrom = bobSocket.events.length;
+    const waiting = runTool([bobId], { action: "open", target: "https://example.com/" });
+    await bobSocket.until(() => bobSocket.events.length === waitingFrom + 1);
+    const stopped = await call("POST", CLIENT_COMPUTER_ROUTES.presence, {
+      token: bobToken,
+      ...v10,
+      json: { sharing: false },
+    });
+    const stoppedResult = await waiting;
+    check(
+      "a member who stops sharing ends the waiting command, and the computer goes away",
+      stopped.status === 200 &&
+        !stoppedResult.success &&
+        text(stoppedResult) === text(notRequester) &&
+        sharedComputer(bobId) === null,
+      [summary(stopped), stoppedResult],
+    );
+
+    await call("POST", CLIENT_COMPUTER_ROUTES.presence, { token: bobToken, ...v10, json: { sharing: true, computer } });
+    const sharedAgain = sharedComputer(bobId) !== null;
+    bobSocket.socket.close();
+    bobOld.socket.close();
+    adaSocket.socket.close();
+    const closed = await new Promise<boolean>((resolveClosed) => {
+      const deadline = setTimeout(() => resolveClosed(false), 8_000);
+      const poll = setInterval(() => {
+        if (sharedComputer(bobId) !== null) return;
+        clearTimeout(deadline);
+        clearInterval(poll);
+        resolveClosed(true);
+      }, 20);
+    });
+    check(
+      "the shared computer ends when the last event connection of the member's session closes and does not come back",
+      sharedAgain && closed,
+      { sharedAgain, closed },
     );
   }
 

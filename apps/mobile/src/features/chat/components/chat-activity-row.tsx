@@ -2,15 +2,6 @@ import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import type { AvatarMood } from "@openbot/brand/bloub-avatar-motion";
 import type { AgentStepActivity } from "@openbot/contracts/ipc";
 import { useThemeColor } from "heroui-native/hooks";
-import type { LucideIcon } from "lucide-react-native";
-import ChevronRight from "lucide-react-native/icons/chevron-right";
-import FileText from "lucide-react-native/icons/file-text";
-import Globe from "lucide-react-native/icons/globe";
-import ListChecks from "lucide-react-native/icons/list-checks";
-import Pencil from "lucide-react-native/icons/pencil";
-import Search from "lucide-react-native/icons/search";
-import SquareTerminal from "lucide-react-native/icons/square-terminal";
-import Users from "lucide-react-native/icons/users";
 import {
   createContext,
   type ReactNode,
@@ -39,6 +30,17 @@ import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
+import {
+  ChevronRight,
+  FileText,
+  Globe,
+  ListChecks,
+  type OpenBotIcon,
+  Pencil,
+  Search,
+  SquareTerminal,
+  Users,
+} from "@/shared/ui/icons";
 import {
   ACTIVITY_SWAP_MS,
   CHAT_EASE_OUT,
@@ -133,7 +135,7 @@ export function replyPillFor(
 }
 
 // The duet's line icon for each kind of step; a plain working step keeps the dot.
-const STEP_ICONS: Record<AgentStepActivity, LucideIcon | null> = {
+const STEP_ICONS: Record<AgentStepActivity, OpenBotIcon | null> = {
   searching: Search,
   browsing: Globe,
   reading: FileText,

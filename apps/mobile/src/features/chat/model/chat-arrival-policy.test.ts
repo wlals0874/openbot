@@ -66,7 +66,7 @@ describe("chat motion", () => {
     expect(chatContentIsVisible(1200, 800, 480, 220)).toBe(false);
   });
   it("accepts the first syllable after a focus handoff", () => {
-    const gate = createComposerSendGate();
+    const gate = createComposerSendGate(true);
     gate.focus();
     expect(gate.submit(true)).toBe(true);
     expect(gate.ignoresFieldText()).toBe(true);

@@ -15,11 +15,6 @@ import {
 import { markdownInlinePlainText, markdownPlainText } from "@openbot/contracts/markdown-preview-text";
 import { router, useIsFocused } from "expo-router";
 import { Button, Spinner, Typography } from "heroui-native";
-import CirclePause from "lucide-react-native/icons/circle-pause";
-import CircleX from "lucide-react-native/icons/circle-x";
-import CornerUpRight from "lucide-react-native/icons/corner-up-right";
-import GitFork from "lucide-react-native/icons/git-fork";
-import MessageCircleX from "lucide-react-native/icons/message-circle-x";
 import {
   type ComponentProps,
   createContext,
@@ -153,6 +148,7 @@ import {
   mixColor,
   PLAIN_BUBBLE_SHARE,
   tintedMessageColor,
+  useCustomMessageColor,
   useMessageColor,
 } from "@/features/settings/model/message-color";
 import { useRoutineCollapsePreference } from "@/features/settings/model/routine-collapse";
@@ -169,7 +165,9 @@ import { haptics } from "@/shared/lib/haptics";
 import { useMotionPreference, useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { END_X, lineDirectionStyle, MIRROR_IN_RTL } from "@/shared/lib/text-direction";
+import { CirclePause, CircleX, CornerUpRight, GitFork, MessageCircleX } from "@/shared/ui/icons";
 import { type BubbleTone, bubbleTone } from "../model/bubble-tone";
+import { preloadChatMarkdown } from "../model/chat-markdown-parser";
 import { mentionDraft } from "../model/chat-mentions";
 import { olderLoadStep, olderLoadWaits, prependAnswer, prependRefix, rowsPutAbove } from "../model/chat-prepend";
 import type { ChatTarget } from "../model/chat-target";
@@ -220,6 +218,7 @@ import { ReplyMorphWords, useReplyMorph } from "./reply-morph-surface";
 import { SendGhostContext, type SendGhostRegistration } from "./send-ghost";
 import { HistoryShownContext } from "./use-history-shown";
 import { KeptOpenContext } from "./use-kept-open";
+import { PreviewListContext } from "./use-list-settled";
 import { useReplyHaptics } from "./use-reply-haptics";
 
 const TAP_SLOP = 10;
@@ -233,6 +232,7 @@ const ROW_STYLE = { paddingBottom: CHAT_ROW_GAP };
 const LIST_PADDING = 16;
 
 const USER_BUBBLE_WIDTH = 0.92;
+const AGENT_CHART_WIDTH = 0.92;
 const ACTIVITY_LINE_CHARACTERS = 400;
 
 function activityLine(text: string): string {
@@ -268,6 +268,60 @@ const rowSizes = rowSizeMemory();
 const REMEASURE_REPORT_MS = 600;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
 const DRAW_SCREENS = 1;
+const PRELOAD_ROWS = 16;
+const PRELOAD_CHARACTERS = 6000;
+
+function useNearbyMarkdown(
+  rows: VisibleMessage[],
+  listRows: VisibleMessage[],
+  enabled: boolean,
+  listRef: ChatMotion["listRef"],
+) {
+  const latestRows = useLatest(rows);
+  useEffect(() => {
+    if (!enabled) return;
+    const list = listRef.current;
+    if (!list) return;
+    let idle: number | undefined;
+    const prepare = () => {
+      if (idle !== undefined) cancelIdleCallback(idle);
+      const { start, end } = list.getState();
+      let step = 0;
+      const next = () => {
+        while (step < PRELOAD_ROWS * 2) {
+          const distance = Math.floor(step / 2) + 1;
+          const index = step % 2 === 0 ? start - distance : end + distance;
+          const row = latestRows.current[index];
+          step += 1;
+          if (
+            row?.kind !== "message" ||
+            row.id !== listRows[index]?.id ||
+            row.status !== "completed" ||
+            row.body.length > PRELOAD_CHARACTERS
+          )
+            continue;
+          if (!preloadChatMarkdown(row.body)) continue;
+          idle = requestIdleCallback(next);
+          return;
+        }
+        idle = undefined;
+      };
+      idle = requestIdleCallback(next);
+    };
+    if (Math.abs(list.getState().scrollVelocity) < ADAPTIVE_RENDER.enterVelocity) prepare();
+    const stop = list.getState().listen("adaptiveRender", (mode) => {
+      if (mode === "light") {
+        if (idle !== undefined) cancelIdleCallback(idle);
+        idle = undefined;
+      } else prepare();
+    });
+    return () => {
+      stop();
+      if (idle !== undefined) cancelIdleCallback(idle);
+    };
+  }, [latestRows, listRows, enabled, listRef]);
+}
+
 const OPENING_DRAW_SCREENS = 0.1;
 const ADAPTIVE_RENDER = { enterVelocity: 1.5, exitVelocity: 0.5 };
 const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true } };
@@ -1218,6 +1272,11 @@ const MessageRow = memo(function MessageRow({
                 renderText={bubbleFor}
                 renderTable={message.kind === "message" && message.author === "user" ? sentTable : undefined}
                 tableFrame={tone ? tableOnColor : undefined}
+                chartWidth={
+                  message.kind === "message" && message.author === "user"
+                    ? undefined
+                    : shared.listWidth * AGENT_CHART_WIDTH
+                }
               />
             </ChatFileActionsContext>
           ) : (
@@ -2052,7 +2111,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     watchesArrivals && motion.historyVisible,
   );
   const messageColorMode = useMessageColor((state) => state.mode);
-  const customMessageColor = useMessageColor((state) => state.customColor);
+  const customMessageColor = useCustomMessageColor();
   const messageColorStyle = useMessageColor((state) => state.style);
   const backdropBubbleColor = useChatBackdrop((state) =>
     state.choice === "agent" ? state.agentPage?.bubbles?.yours : undefined,
@@ -2843,6 +2902,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   useEffect(() => {
     if (historyVisible && online && startListRef.current?.getState().isNearStart) startReached.current();
   }, [historyVisible, online, startListRef, startReached]);
+  useNearbyMarkdown(rows, listRows, historyVisible && isFocused && appActive, startListRef);
   const olderPageFrom = useRef<string | number | null>(null);
   useEffect(() => {
     if (olderLoading) {
@@ -3320,7 +3380,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                                   <ChatEventActionsContext value={eventActions}>
                                     <SendGhostContext value={sendGhost ?? null}>
                                       <ComposerEdgeContext value={composerEdge ?? null}>
-                                        <ReplyPillsContext value={replyPills}>{list}</ReplyPillsContext>
+                                        <ReplyPillsContext value={replyPills}>
+                                          <PreviewListContext value={listRef}>{list}</PreviewListContext>
+                                        </ReplyPillsContext>
                                       </ComposerEdgeContext>
                                     </SendGhostContext>
                                   </ChatEventActionsContext>

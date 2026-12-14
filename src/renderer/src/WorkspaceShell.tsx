@@ -11,6 +11,7 @@ import { createServerPaywall } from "@openbot/ui/features/servers/ServerPaywall"
 import { serverPlanBlocks, serverPlanScreenShown } from "@openbot/ui/features/servers/ServerPlanEnd";
 import { useText } from "@openbot/ui/text";
 import { createEffect, createMemo, createSignal, Show } from "solid-js";
+import { useAgentPointer } from "./agent-pointer";
 import { appPort } from "./app-port";
 import { useAccountUsagePolling } from "./features/account/account-usage-polling";
 import { AgentDockHost, useAgentDockPlacement } from "./features/agent-dock/AgentDockHost";
@@ -30,6 +31,8 @@ import { serverHasStorage } from "./features/files/storage-usage";
 import { WorkspaceServerOnboarding } from "./features/onboarding/WorkspaceServerOnboarding";
 import { useRemoteDesktop } from "./features/remote-desktop/remote-desktop-context";
 import { createRoutineTimezonePrompt, desktopRoutineZoneTargets } from "./features/schedule/routine-timezone-prompt";
+import { ScreenAskHost } from "./features/screen-ask/ScreenAskHost";
+import { createScreenShortcutTakenToast } from "./features/screen-ask/screen-shortcut-taken-toast";
 import { DefaultServerRecovery } from "./features/servers/DefaultServerRecovery";
 import { EmptyWorkspace } from "./features/servers/EmptyWorkspace";
 import { createHostedUpsellOffline } from "./features/servers/hosted-server-upsell-controller";
@@ -109,6 +112,7 @@ export function WorkspaceShell(props: {
     return "agent";
   });
   const agentChatOpen = () => middlePane() === "agent";
+  useAgentPointer(() => (agentChatOpen() && windowPage.page() === "agents" ? activeAgent() : undefined));
   if (chatWindow) {
     createEffect(
       () => activeAgent()?.name,
@@ -433,6 +437,7 @@ export function WorkspaceShell(props: {
         return true;
       },
     });
+    createScreenShortcutTakenToast({ openSettings: () => settings.openAppSettings(undefined, "keyboard") });
     createHostRestartToasts(() => remoteHosts().filter((host) => !followsServerUpdate(host.id)));
     createRoutineTimezonePrompt(() => desktopRoutineZoneTargets(servers()));
   }
@@ -499,6 +504,7 @@ export function WorkspaceShell(props: {
               <Show when={!secondaryWindow}>
                 <ServerUpdateDialogHost hosts={remoteHosts()} />
                 <AgentDockHost />
+                <ScreenAskHost />
               </Show>
             </>
           }

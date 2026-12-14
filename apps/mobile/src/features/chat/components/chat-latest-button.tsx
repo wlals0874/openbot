@@ -1,6 +1,5 @@
 import { GlassView } from "expo-glass-effect";
 import { Typography } from "heroui-native";
-import ArrowDown from "lucide-react-native/icons/arrow-down";
 import { Pressable, type ViewStyle } from "react-native";
 import Animated, {
   Keyframe,
@@ -19,6 +18,7 @@ import {
 } from "@/features/chat/model/chat-motion-tokens";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
+import { ArrowDown } from "@/shared/ui/icons";
 
 const SIZE = 36;
 

@@ -173,6 +173,11 @@ import {
   TEAM_PROTOCOL_V10_ABSENT_LIMIT,
 } from "@openbot/contracts/team-protocol/v10";
 import {
+  addVoiceRecordings,
+  VOICE_MESSAGE_AUDIO_CAPABILITY,
+  withVoiceRecordings,
+} from "@openbot/contracts/team-protocol/voice-message-audio-v1";
+import {
   FILE_REQUEST_ID_CAPABILITY,
   type TeamProtocolV2CompatibilityRequest,
   type TeamProtocolV2InlineCompatibility,
@@ -209,6 +214,30 @@ const MAXIMUM_KEPT_RESPONSES = 1_000;
 const INLINE_FILE_BODY_PEER_BUDGET_BYTES = 256 * 1024;
 const MAXIMUM_KEPT_RESPONSE_CHARACTERS = 4 * 1024 * 1024;
 const MAXIMUM_DESKTOP_STREAMS = 6;
+const LATEST_STATE_EVENTS: ReadonlyMap<string, string> = new Map([
+  ["agents-changed", "agents-changed"],
+  ["bots-changed", "agents-changed"],
+  ["browser-changed", "browser-changed"],
+  ["browser-control-changed", "browser-control-changed"],
+]);
+
+interface QueuedEvent {
+  readonly frame: string;
+  readonly sequence: number;
+  readonly latestState: string | null;
+}
+
+function latestStateOf(event: unknown): string | null {
+  if (!isDynamicRecord(event) || !isString(event.type)) return null;
+  if (event.type === "runtime-snapshot")
+    return isDynamicRecord(event.snapshot) && event.snapshot.attentionComplete === true ? event.type : null;
+  return LATEST_STATE_EVENTS.get(event.type) ?? null;
+}
+
+function withEventSequence(frame: string, sequence: number): string {
+  const value = JSON.parse(frame);
+  return isDynamicRecord(value) ? JSON.stringify({ ...value, sequence }) : frame;
+}
 
 export interface TeamWebRtcHostPeerOptions {
   bridge: TeamWebRtcBridge;
@@ -264,7 +293,7 @@ export class TeamWebRtcHostPeer {
   readonly #responsesInFlight = new Map<string, Fiber.Fiber<string, RemoteWorkflowError>>();
   readonly #inlineBodies = new Map<string, number>();
   #inlineBodyBytes = 0;
-  readonly #events = new Map<number, string>();
+  readonly #events: QueuedEvent[] = [];
   #eventCharacters = 0;
   #peerCapabilities = new Set<string>();
   #peerId: string | null = null;
@@ -276,7 +305,6 @@ export class TeamWebRtcHostPeer {
   #eventsReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #eventsReconnectAttempts = 0;
   #nextEventSequence = 1;
-  #eventsSentThrough = 0;
   #eventResetPending = false;
   #pendingSyncControls: string[] = [];
   #eventSender: string | null = null;
@@ -441,11 +469,10 @@ export class TeamWebRtcHostPeer {
   ): Effect.fn.Return<void, RemoteWorkflowError, HostPeerTransport> {
     if (peerId !== this.#peerId) return;
     if (connection.sessionId === this.#localSessionId && this.#localSessionToken) return;
-    this.#events.clear();
+    this.#events.splice(0);
     this.#eventCharacters = 0;
     this.#forgetResponses();
     this.#nextEventSequence = 1;
-    this.#eventsSentThrough = 0;
     this.#eventResetPending = false;
     this.#pendingSyncControls = [];
     const expiresAt = connection.sessionExpiresAt * 1_000;
@@ -1142,9 +1169,12 @@ export class TeamWebRtcHostPeer {
     });
     socket.on("message", (data, binary) => {
       if (binary || !this.#peerId) return;
+      const sequence = this.#nextEventSequence + this.#events.length;
       let frame: string;
+      let latestState: string | null;
       try {
         const event = JSON.parse(data.toString());
+        latestState = latestStateOf(event);
         const sync = decodeSyncServerMessage(event);
         const channel =
           sync ??
@@ -1158,7 +1188,7 @@ export class TeamWebRtcHostPeer {
             ? decodeTeamProtocolV2EventFrame({
                 version: 2,
                 type: "event",
-                sequence: this.#nextEventSequence,
+                sequence,
                 payload: channel,
               })
             : (this.#peerCapabilities.has(TEAM_OPEN_PROVIDERS_CAPABILITY)
@@ -1171,7 +1201,7 @@ export class TeamWebRtcHostPeer {
                       ? createTeamProtocolV5Event
                       : this.#peerCapabilities.has("opencode")
                         ? createTeamProtocolV4Event
-                        : createTeamProtocolV2Event)(this.#nextEventSequence, event, {
+                        : createTeamProtocolV2Event)(sequence, event, {
                 preserveSemanticTags: supportsTeamSemanticTags(this.#peerCapabilities),
                 preserveBrowserSecrets: this.#peerCapabilities.has("browser-secret-handoff"),
                 browserSignIn: this.#peerCapabilities.has(BROWSER_SIGN_IN_CAPABILITY),
@@ -1207,21 +1237,13 @@ export class TeamWebRtcHostPeer {
         if (this.#peerCapabilities.has(TEAM_NEAR_PAYMENT_CAPABILITY)) frame = withNearPayments(frame, event);
         if (this.#peerCapabilities.has(SKILL_LEARNING_CAPABILITY)) frame = withSkillSuggestionNames(frame, event);
         if (this.#peerCapabilities.has(TEAM_PROMPT_DETAIL_CAPABILITY)) frame = withPromptQuestionDetails(frame, event);
+        if (this.#peerCapabilities.has(VOICE_MESSAGE_AUDIO_CAPABILITY)) frame = withVoiceRecordings(frame, event);
         if (this.#peerCapabilities.has(TEAM_ATTACHMENT_DIMENSIONS_CAPABILITY))
           frame = withAttachmentDimensions(frame, event);
       } catch {
         return;
       }
-      const sequence = this.#nextEventSequence++;
-      if (
-        this.#events.size >= MAXIMUM_BUFFERED_EVENTS ||
-        this.#eventCharacters + frame.length > MAXIMUM_BUFFERED_EVENT_CHARACTERS
-      ) {
-        this.#events.clear();
-        this.#eventCharacters = 0;
-      }
-      this.#events.set(sequence, frame);
-      this.#eventCharacters += frame.length;
+      this.#queueEvent({ frame, sequence, latestState });
       const sessionId = this.#localSessionId;
       if (sessionId && this.#eventSender !== sessionId) {
         this.#eventSender = sessionId;
@@ -1240,6 +1262,23 @@ export class TeamWebRtcHostPeer {
       )
         this.#scheduleLocalEventsReconnect();
     });
+  }
+
+  #queueEvent(event: QueuedEvent): void {
+    const index =
+      event.latestState === null ? -1 : this.#events.findIndex((queued) => queued.latestState === event.latestState);
+    const [replaced] = index === -1 ? [] : this.#events.splice(index, 1);
+    if (replaced) this.#eventCharacters -= replaced.frame.length;
+    if (
+      this.#events.length >= MAXIMUM_BUFFERED_EVENTS ||
+      this.#eventCharacters + event.frame.length > MAXIMUM_BUFFERED_EVENT_CHARACTERS
+    ) {
+      if (this.#events.length > 0) this.#eventResetPending = true;
+      this.#events.splice(0);
+      this.#eventCharacters = 0;
+    }
+    this.#events.push(event);
+    this.#eventCharacters += event.frame.length;
   }
 
   #sendAgentEventScope(): void {
@@ -1305,24 +1344,25 @@ export class TeamWebRtcHostPeer {
       );
     while (this.#localSessionId === sessionId && this.#peerId) {
       const peerId = this.#peerId;
-      const sequence = this.#eventsSentThrough + 1;
-      if (sequence >= this.#nextEventSequence) break;
-      this.#eventsSentThrough = sequence;
-      const frame = this.#events.get(sequence);
-      this.#events.delete(sequence);
-      if (frame !== undefined) this.#eventCharacters -= frame.length;
-      if (frame === undefined) {
-        this.#eventResetPending = true;
-        continue;
-      }
+      const queued = this.#events.shift();
+      if (!queued) break;
+      this.#eventCharacters -= queued.frame.length;
+      const sequence = this.#nextEventSequence++;
       if (this.#eventResetPending) {
-        if (sequence + 1 < this.#nextEventSequence) continue;
+        if (this.#events.length > 0) continue;
         const reset = encodeTeamProtocolV2Frame({ version: 2, type: "event-reset", nextSequence: sequence });
-        if (!(yield* send(peerId, reset))) continue;
-        if (this.#localSessionId !== sessionId) break;
         this.#eventResetPending = false;
+        const resetSent = yield* send(peerId, reset);
+        if (this.#localSessionId !== sessionId) break;
+        if (!resetSent) {
+          this.#eventResetPending = true;
+          continue;
+        }
       }
-      const sent = yield* send(peerId, frame);
+      const sent = yield* send(
+        peerId,
+        queued.sequence === sequence ? queued.frame : withEventSequence(queued.frame, sequence),
+      );
       if (this.#localSessionId !== sessionId) break;
       if (!sent) this.#eventResetPending = true;
     }
@@ -1649,6 +1689,7 @@ function withBlockExtensions(
   if (capabilities.has(TEAM_NEAR_PAYMENT_CAPABILITY)) addNearPayments(encoded, source);
   if (capabilities.has(SKILL_LEARNING_CAPABILITY)) addSkillSuggestionNames(encoded, source);
   if (capabilities.has(TEAM_PROMPT_DETAIL_CAPABILITY)) addPromptQuestionDetails(encoded, source);
+  if (capabilities.has(VOICE_MESSAGE_AUDIO_CAPABILITY)) addVoiceRecordings(encoded, source);
   if (capabilities.has(TEAM_ATTACHMENT_DIMENSIONS_CAPABILITY)) addAttachmentDimensions(encoded, source);
   return encoded;
 }

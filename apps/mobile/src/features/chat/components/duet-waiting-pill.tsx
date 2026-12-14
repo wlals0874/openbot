@@ -1,6 +1,5 @@
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import type { LucideIcon } from "lucide-react-native";
 import { createContext, useContext, useEffect, useState } from "react";
 import { type ColorValue, StyleSheet, View, type ViewInstance } from "react-native";
 import Animated, {
@@ -21,6 +20,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import { useReducedMotion } from "@/shared/lib/motion";
+import type { OpenBotIcon } from "@/shared/ui/icons";
 import { CHAT_CURVE, curveAt } from "../model/chat-motion-curves";
 
 // The duet's waiting row: the dot of the read mark under the last message turns red and flies down into
@@ -194,7 +194,7 @@ export function DuetWaitingPill({
   muted: ColorValue;
   accent: ColorValue;
   // The line icon of the step the agent is on: it takes the dot's place once the pill is open.
-  icon?: LucideIcon | null;
+  icon?: OpenBotIcon | null;
   // The dot stays on the read mark and the pill unseen: the agent answers without tools so far.
   hold?: boolean;
   fill?: string;
@@ -496,9 +496,9 @@ export function DuetWaitingPill({
 }
 
 // The last icon given, kept while the dot comes back over it.
-function useStickyIcon(icon: LucideIcon | null): LucideIcon | null {
+function useStickyIcon(icon: OpenBotIcon | null): OpenBotIcon | null {
   // A component is a function, so the state holds it behind one.
-  const [kept, setKept] = useState<LucideIcon | null>(() => icon);
+  const [kept, setKept] = useState<OpenBotIcon | null>(() => icon);
   if (icon && icon !== kept) setKept(() => icon);
   return icon ?? kept;
 }

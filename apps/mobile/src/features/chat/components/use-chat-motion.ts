@@ -15,6 +15,7 @@ import {
 } from "react-native-reanimated";
 import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
+import { clearChartTooltips } from "@/shared/components/chart-view";
 import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
@@ -1484,6 +1485,7 @@ export function useChatMotion(
   );
 
   const onScrollBeginDrag = useCallback(() => {
+    clearChartTooltips();
     resumeAfterTap.current = false;
     heldStop.current = null;
     dragFrom.current = { offset: scrollOffset.get(), following: followLatest.current };

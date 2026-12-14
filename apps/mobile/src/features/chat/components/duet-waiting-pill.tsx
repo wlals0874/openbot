@@ -72,6 +72,7 @@ const DOTS_IN = [1320, 1470] as const;
 const DOTS_FORM = [OPEN[1] - 200, OPEN[1]] as const;
 export const READ_AFTER_MS = 900;
 const READ_TURN_MS = 100;
+const READ_STAY_MS = 700;
 const RECEIPT_IN_MS = 450;
 const RECEIPT_DOT = 5;
 // The read mark tucks up under its bubble and sits a little in from the bubble's right edge.
@@ -262,37 +263,46 @@ export function DuetWaitingPill({
     if (receipt?.messageId && receipt.read === false) return;
     const from = receipt?.dotRef;
     const flown = receipt?.flown;
-    scheduleOnUI(() => {
-      "worklet";
-      // Fly from the read mark's dot when it is there and hasn't flown yet.
-      const start = from && flown && !flown.get() ? measure(from) : null;
-      const end = start ? measure(dotRef) : null;
-      if (start && end && flown && start.width > 0) {
-        flight.set({
-          x: start.pageX + start.width / 2 - (end.pageX + end.width / 2),
-          y: start.pageY + start.height / 2 - (end.pageY + end.height / 2),
-        });
-        lead.set(OPEN_AFTER_FLY_MS - OPEN[0]);
-        flying.set(true);
-        flown.set(true);
-      }
-      const formed = lead.get() + OPEN[1];
-      clock.set(
-        withTiming(formed, { ...LINEAR, duration: formed }, (finished) => {
-          "worklet";
-          if (!finished) return;
-          // From the dots, after a moment, open into the status and stay open.
-          intro.set(false);
-          openFrom.set(DUET_PILL.dotsWidth);
-          flying.set(false);
-          reopened.set(0);
-          reopened.set(withDelay(DOTS_HOLD_MS, withTiming(1, { ...LINEAR, duration: REOPEN_FADE_MS })));
-          const resting = lead.get() + WORDS_RISE[1];
-          clock.set(lead.get() + OPEN[0]);
-          clock.set(withDelay(DOTS_HOLD_MS, withTiming(resting, { ...LINEAR, duration: WORDS_RISE[1] - OPEN[0] })));
-        }),
-      );
-    });
+    const fly = () =>
+      scheduleOnUI(() => {
+        "worklet";
+        // Fly from the read mark's dot when it is there and hasn't flown yet.
+        const start = from && flown && !flown.get() ? measure(from) : null;
+        const end = start ? measure(dotRef) : null;
+        if (start && end && flown && start.width > 0) {
+          flight.set({
+            x: start.pageX + start.width / 2 - (end.pageX + end.width / 2),
+            y: start.pageY + start.height / 2 - (end.pageY + end.height / 2),
+          });
+          lead.set(OPEN_AFTER_FLY_MS - OPEN[0]);
+          flying.set(true);
+          flown.set(true);
+        }
+        const formed = lead.get() + OPEN[1];
+        clock.set(
+          withTiming(formed, { ...LINEAR, duration: formed }, (finished) => {
+            "worklet";
+            if (!finished) return;
+            // From the dots, after a moment, open into the status and stay open.
+            intro.set(false);
+            openFrom.set(DUET_PILL.dotsWidth);
+            flying.set(false);
+            reopened.set(0);
+            reopened.set(withDelay(DOTS_HOLD_MS, withTiming(1, { ...LINEAR, duration: REOPEN_FADE_MS })));
+            const resting = lead.get() + WORDS_RISE[1];
+            clock.set(lead.get() + OPEN[0]);
+            clock.set(withDelay(DOTS_HOLD_MS, withTiming(resting, { ...LINEAR, duration: WORDS_RISE[1] - OPEN[0] })));
+          }),
+        );
+      });
+    // The lab's mark reads on its own time; it does not hold the dot.
+    if (!receipt?.messageId || receipt.read !== true) {
+      fly();
+      return;
+    }
+    // The read mark shows as read a moment before its dot leaves.
+    const stay = setTimeout(fly, READ_STAY_MS);
+    return () => clearTimeout(stay);
   }, [ready, reducedMotion, receipt, clock, lead, flight, flying, dotRef, intro, openFrom, reopened]);
   const box = useAnimatedStyle(() => {
     const t = clock.get() - lead.get();

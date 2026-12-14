@@ -46,6 +46,12 @@ export function libraryFollowsEnd(followsEnd: boolean, settling: boolean) {
   return followsEnd && settling;
 }
 
+// The list's frame changing size, not its rows: the library keeps the end in place unless one of our
+// springs or a send is moving the list, which would then have two writers.
+export function libraryFollowsFrame(followsEnd: boolean, oursMoving: boolean) {
+  return followsEnd && !oursMoving;
+}
+
 export function keyboardRideOffset(
   from: { offset: number; obstruction: number; target: number },
   obstruction: number,

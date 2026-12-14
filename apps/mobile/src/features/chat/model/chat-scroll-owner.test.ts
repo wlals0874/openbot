@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { libraryFollowsEnd, liftFreeze, motionDriver } from "./chat-motion-policy";
+import { libraryFollowsEnd, libraryFollowsFrame, liftFreeze, motionDriver } from "./chat-motion-policy";
 
 const rest = { moving: false, pushing: false, sendHold: false, keyboardRide: false, insetHold: false };
 
@@ -8,6 +8,12 @@ describe("one writer of the list offset", () => {
     expect(libraryFollowsEnd(true, true)).toBe(true);
     expect(libraryFollowsEnd(true, false)).toBe(false);
     expect(libraryFollowsEnd(false, true)).toBe(false);
+  });
+
+  it("hands the list's frame to the library only while nothing of ours moves it", () => {
+    expect(libraryFollowsFrame(true, false)).toBe(true);
+    expect(libraryFollowsFrame(true, true)).toBe(false);
+    expect(libraryFollowsFrame(false, false)).toBe(false);
   });
 
   it("places at the end itself while it follows and nothing of ours moves", () => {

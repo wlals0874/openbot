@@ -267,6 +267,8 @@ const DRAW_SCREENS = 1;
 const OPENING_DRAW_SCREENS = 0.1;
 const ADAPTIVE_RENDER = { enterVelocity: 1.5, exitVelocity: 0.5 };
 const FOLLOW_END = { animated: false, on: { dataChange: true, itemLayout: true, footerLayout: true, layout: true } };
+// After the opening the library follows only the list's frame; rows that arrive or grow stay ours.
+const FOLLOW_FRAME = { animated: false, on: { layout: true, footerLayout: true } };
 
 // A sent bubble settles in place while the list makes room for it, instead of flying up from the
 // composer.
@@ -3087,7 +3089,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         refScrollView={motion.scrollViewRef}
         decelerationRate="normal"
         maintainVisibleContentPosition={keepPosition}
-        maintainScrollAtEnd={libraryEnd ? FOLLOW_END : false}
+        maintainScrollAtEnd={libraryEnd ? FOLLOW_END : motion.libraryFrame ? FOLLOW_FRAME : false}
         sharedValues={sharedValues}
         contentInsetEndAdjustment={insetHeight}
         freeze={liftFrozen}
@@ -3130,6 +3132,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       opening,
       motion.scrollViewRef,
       libraryEnd,
+      motion.libraryFrame,
       sharedValues,
       insetHeight,
       liftFrozen,

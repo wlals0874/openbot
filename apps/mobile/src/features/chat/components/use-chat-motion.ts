@@ -45,6 +45,7 @@ import {
   createMotionQueue,
   keyboardRideOffset,
   libraryFollowsEnd,
+  libraryFollowsFrame,
   liftFreeze,
   type MotionRequest,
   mergeMotion,
@@ -481,6 +482,16 @@ export function useChatMotion(
   const libraryEnd = libraryFollowsEnd(followsEnd, !historyVisible || (openingFollow && !holdOpening));
   const engineEnd = useRef(false);
   engineEnd.current = followsEnd && !libraryEnd;
+  // After the opening, a change of the list's own frame is the library's to follow while nothing of
+  // ours moves the list. Content changes stay ours: a long reply stops at its first line, which the
+  // library can't judge.
+  const [springMoving, setSpringMoving] = useState(false);
+  const libraryFrame = libraryFollowsFrame(
+    followsEnd && !libraryEnd && historyVisible,
+    springMoving || sendSettling || sendLanding,
+  );
+  const frameByLibrary = useRef(false);
+  frameByLibrary.current = libraryFrame;
   const endFollowNow = useRef(endFollow);
   endFollowNow.current = endFollow;
   const setTouch = useCallback((down: boolean) => {
@@ -691,8 +702,18 @@ export function useChatMotion(
     [queue, applyMotion],
   );
   placeAfterLayout.current = () => {
-    if (shown.current && !pending.current && engineEnd.current) moveTo({ owner: "resize", push: false });
+    if (shown.current && !pending.current && engineEnd.current && !frameByLibrary.current)
+      moveTo({ owner: "resize", push: false });
   };
+  useAnimatedReaction(
+    () => moving.get(),
+    (now, before) => {
+      if (now !== before) scheduleOnRN(setSpringMoving, now);
+    },
+  );
+  useEffect(() => {
+    if (historyVisible) diag("chat.endOwner", { frame: libraryFrame ? "library" : "ours" });
+  }, [libraryFrame, historyVisible]);
   useAnimatedReaction(
     () =>
       moving.get() && !interrupted.get() && !dragging.get() && !momentum.get() && !keyboardMoving.get()
@@ -1786,6 +1807,7 @@ export function useChatMotion(
       keyboardLiftBehavior: "always" as const,
       followsEnd,
       libraryEnd,
+      libraryFrame,
       scrollOffset,
       moving,
       momentum,
@@ -1844,6 +1866,7 @@ export function useChatMotion(
       keyboardProgress,
       followsEnd,
       libraryEnd,
+      libraryFrame,
       scrollOffset,
       moving,
       momentum,

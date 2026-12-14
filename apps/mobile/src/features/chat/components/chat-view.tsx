@@ -127,7 +127,7 @@ import { localPreviewUri } from "./composer-attachment-tile";
 import { ComposerCardPresence } from "./composer-card-presence";
 import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
-import { SendGhostLayer, useSendGhost } from "./send-ghost";
+import { QUEUE_WAIT_MS, SendGhostLayer, useSendGhost } from "./send-ghost";
 import type { ChatQueueController } from "./use-chat-queue";
 import {
   openDictationSettings,
@@ -446,7 +446,17 @@ export function ChatView({
         queueSends.current.has(message.clientMessageId) &&
         !queueDeliveries?.some((delivery) => delivery.id === message.messageId),
     ) ?? null;
+  // A queued send whose ghost still waits over the composer for the agent to take it in: the card
+  // doesn't show it meanwhile, so it is never in two places.
+  const [ghostQueued, setGhostQueued] = useState<string | null>(null);
+  useEffect(() => {
+    if (!ghostQueued) return;
+    const timer = setTimeout(() => setGhostQueued(null), QUEUE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [ghostQueued]);
   const queuePending = useMemo(() => {
+    const waiting = sendingMessage ?? sentToQueue;
+    if (waiting && waiting.clientMessageId === ghostQueued) return null;
     if (sendingToQueue && sendingMessage)
       return {
         message: outboxRow(outbox, sendingMessage),
@@ -455,7 +465,7 @@ export function ChatView({
         cancel: () => outbox.cancelUpload(sendingMessage.clientMessageId),
       };
     return sentToQueue ? { message: outboxRow(outbox, sentToQueue), progress: 0, total: 0, cancel: () => {} } : null;
-  }, [sentToQueue, sendingToQueue, sendingMessage, sendingUpload?.completed, outbox]);
+  }, [sentToQueue, sendingToQueue, sendingMessage, sendingUpload?.completed, outbox, ghostQueued]);
   const queued = queue?.queued;
   const heldQueueEdit = queue?.edit?.delivery ?? null;
   const queueRows = useMemo(
@@ -1092,13 +1102,14 @@ export function ChatView({
     }
 
     // The text leaves the composer as a ghost that rises into its row. A body that draws as something
-    // other than its own lines, such as a table, rises from the composer as its bubble instead.
+    // other than its own lines, such as a table, rises from the composer as its bubble instead. A send
+    // to an empty queue may be taken in at once, so its ghost waits for its row (QUEUE_WAIT_MS).
     const ghostSend =
       isIOS &&
       ready &&
       !detached &&
       !reducedMotion &&
-      !sendsToQueue &&
+      (!sendsToQueue || queueCount === 0) &&
       Boolean(body) &&
       !replyTarget &&
       !selection &&
@@ -1173,7 +1184,8 @@ export function ChatView({
       { text, replyToMessageId, files },
       replaces,
     );
-    if (ghostSend) sendGhost.start(outboxRowId(message));
+    if (ghostSend && sendGhost.start(outboxRowId(message), sendsToQueue) && sendsToQueue)
+      setGhostQueued(message.clientMessageId);
     return message;
   }
 

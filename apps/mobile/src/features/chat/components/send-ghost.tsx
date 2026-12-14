@@ -79,6 +79,13 @@ const PHOTO_RADIUS = 18;
 // and short. Off, the whole ghost does, text included.
 const SEND_TEXT_STEADY = true;
 const CAPTURE_FRESH_MS = 500;
+// A send made while the agent works goes to the queue first. Its ghost takes the bubble colour where it
+// stands and waits this long for the agent to take the message in: if its row comes by then, the ghost
+// flies to it as any send does. If not, it fades up into the queue card that shows it instead.
+export const QUEUE_WAIT_MS = 600;
+const QUEUE_FADE_MS = 200;
+const QUEUE_FADE_RISE = 8;
+const QUEUE_FADE_SCALE = 0.96;
 
 type WindowFrame = { pageX: number; pageY: number; width: number; height: number };
 
@@ -99,6 +106,9 @@ type Flight = {
   fill: GhostFill;
   targetRef: AnimatedRef<ViewInstance>;
   bubble: GhostBubble | null;
+  // How long the ghost waits over the composer for its row: a queued send waits longer than a send.
+  wait: number;
+  queued: boolean;
 };
 
 const NO_FILL: GhostFill = { className: "bg-control/60", style: undefined };
@@ -275,8 +285,9 @@ export function useSendGhost(
   );
 
   // Called with the row the send became, in the same update that adds the row.
+  // Returns whether a ghost flies for the send.
   const start = useCallback(
-    (id: string) => {
+    (id: string, queued = false): boolean => {
       // A capture belongs to the send that follows it at once. One left by a send that was turned down
       // is not flown by a later send.
       const held = captured.current;
@@ -287,7 +298,7 @@ export function useSendGhost(
       const targetRef = taken ? slots[taken.slot] : undefined;
       if (!sent || !taken || !targetRef) {
         reveal(id);
-        return;
+        return false;
       }
       book.current = opened.book;
       // A send that flies again under its id leaves the timer of its earlier flight behind.
@@ -304,12 +315,16 @@ export function useSendGhost(
         fill: fill.current,
         targetRef,
         bubble: null,
+        wait: queued ? QUEUE_WAIT_MS : GHOST_FIND_MS,
+        queued,
       };
       setFlights((current) => [...current.filter((f) => f.id !== id), flight]);
       timers.current.set(
         id,
-        setTimeout(() => handOver([taken]), GHOST_TIMEOUT_MS),
+        setTimeout(() => handOver([taken]), GHOST_TIMEOUT_MS + flight.wait),
       );
+      if (queued) diag("chat.ghost.queued", { wait: flight.wait });
+      return true;
     },
     [handOver, reveal, room, slots],
   );
@@ -403,7 +418,7 @@ export function SendGhostLayer({ ghost }: { ghost: SendGhost }) {
 
 function FlyingGhost({
   ghost: { rootRef, cardRef, list, revealed, moving, finish, finishAfter, leaveComposer },
-  flight: { id, serial, text, image, origin, fill, targetRef, bubble },
+  flight: { id, serial, text, image, origin, fill, targetRef, bubble, wait, queued },
 }: {
   ghost: SendGhost;
   flight: Flight;
@@ -415,6 +430,8 @@ function FlyingGhost({
   const widthProgress = useSharedValue(0);
   const widthOmega = useContext(ChatMotionTuningContext).ghostWidthOmega;
   const waited = useSharedValue(0);
+  // When a queued ghost that found no row started to fade into the queue card.
+  const fadedAt = useSharedValue(-1);
   // How far the ghost starts from its row. The gap closes on the push curve while the ghost rides
   // the row, so it moves with the list and ends on the row exactly.
   const gap = useSharedValue<GhostFrame | null>(null);
@@ -459,7 +476,11 @@ function FlyingGhost({
     if (!root || !target || !place) {
       // A row drawn some other way never takes the ghost's ref. It shows at once instead of under a
       // ghost that stands still over the composer.
-      if (!gap.get() && elapsed.get() >= GHOST_FIND_MS) {
+      if (!gap.get() && elapsed.get() >= wait) {
+        if (queued && !image) {
+          if (fadedAt.get() < 0) fadedAt.set(elapsed.get());
+          if (elapsed.get() - fadedAt.get() < QUEUE_FADE_MS) return;
+        }
         landed.set(true);
         revealed.set(revealedWith(revealed.get(), [id], MAX_REVEALED));
         scheduleOnRN(finish, id, serial);
@@ -541,13 +562,18 @@ function FlyingGhost({
     const box = closing && now ? flightBox(now, closing, progress.get(), widthProgress.get()) : origin.frame;
     const since = startedAt.get() < 0 ? 0 : elapsed.get() - startedAt.get();
     const soft = SHARPEN(Math.min(1, since / SEND_SHARPEN_MS));
+    const fade = fadedAt.get() < 0 ? 0 : SHARPEN(Math.min(1, (elapsed.get() - fadedAt.get()) / QUEUE_FADE_MS));
     return {
-      opacity: SEND_TEXT_STEADY ? 1 : SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft,
+      opacity: (SEND_TEXT_STEADY ? 1 : SEND_SOFT_OPACITY + (1 - SEND_SOFT_OPACITY) * soft) * (1 - fade),
       left: box.x,
       top: box.y,
       width: box.width,
       height: box.height,
-      transform: [{ scaleY: squashFrom + (1 - squashFrom) * soft }],
+      transform: [
+        { translateY: -QUEUE_FADE_RISE * fade },
+        { scale: 1 - (1 - QUEUE_FADE_SCALE) * fade },
+        { scaleY: squashFrom + (1 - squashFrom) * soft },
+      ],
     };
   });
   // The frame squashes around its centre and the text stands in a layer that undoes it around the same

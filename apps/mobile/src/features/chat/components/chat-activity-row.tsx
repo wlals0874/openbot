@@ -288,8 +288,9 @@ export function ChatActivityRow({
           onPress();
         }}
       >
+        {/* The duet's row has no avatar or chevron to make room for, so it is only as tall as its pill. */}
         <Animated.View
-          className="flex-row items-center gap-2 px-1 py-2"
+          className={duet ? "flex-row items-center gap-2 px-1" : "flex-row items-center gap-2 px-1 py-2"}
           style={{
             transform: [{ scale: pressed && onPress && !reducedMotion ? 0.98 : 1 }],
             transitionProperty: "transform",

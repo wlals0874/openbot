@@ -80,6 +80,9 @@ const ANDROID_PLACE_TIMEOUT_MS = 250;
 const OPENING_FOLLOW_MS = 600;
 const LANDED_DISTANCE = 2;
 const LANDING_FALLBACK_MS = 1000;
+// A cached chat waits this long for the server history before it shows, so rows that arrive
+// right after opening do not push a visible list.
+const CATCH_UP_WAIT_MS = 800;
 const SEND_SETTLE_FALLBACK_MS = 1000;
 // Content that grows this soon after a send, such as the thinking row joining, moves on the send
 // curve; later growth, such as a streaming reply, follows on the short one.
@@ -257,6 +260,8 @@ export function useChatMotion(
   const [openingFollow, setOpeningFollow] = useState(!holdOpening);
   const [pinnedToLatest, setPinnedToLatest] = useState(false);
   const heldOpening = useRef(holdOpening);
+  const [catchUpWaited, setCatchUpWaited] = useState(false);
+  const catchUpStarted = useRef<number | null>(null);
   const current = useRef({ lastUserId });
   current.current = { lastUserId };
 
@@ -344,9 +349,21 @@ export function useChatMotion(
     [],
   );
 
+  useEffect(() => {
+    if (!listPlaced || !ready || shown.current || catchUpWaited) return;
+    if (catchUpStarted.current === null) catchUpStarted.current = Date.now();
+    const timer = setTimeout(() => setCatchUpWaited(true), CATCH_UP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [listPlaced, ready, catchUpWaited]);
+  const waitingCatchUp = hasRows && catchingUp && !catchUpWaited;
   useLayoutEffect(() => {
     if (holdOpening) heldOpening.current = true;
-    if (shown.current || !listPlaced || !ready || holdOpening) return;
+    if (shown.current || !listPlaced || !ready || holdOpening || waitingCatchUp) return;
+    const waitStarted = catchUpStarted.current;
+    if (waitStarted !== null && waitStarted > 0) {
+      diag("chat.openingWait", { ms: Date.now() - waitStarted, capped: catchUpWaited && catchingUp });
+      catchUpStarted.current = 0;
+    }
     const held = heldOpening.current;
     heldOpening.current = false;
     if (held) {
@@ -373,7 +390,7 @@ export function useChatMotion(
       else frame = requestAnimationFrame(land);
     });
     return () => cancelAnimationFrame(frame);
-  }, [listPlaced, ready, holdOpening, hasRows, reveal]);
+  }, [listPlaced, ready, holdOpening, hasRows, reveal, waitingCatchUp, catchUpWaited, catchingUp]);
   useEffect(() => {
     if (historyVisible && hasRows) perfMarks.historyShown();
   }, [historyVisible, hasRows]);

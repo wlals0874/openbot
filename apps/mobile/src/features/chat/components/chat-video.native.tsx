@@ -4,7 +4,7 @@ import * as Sharing from "expo-sharing";
 import { createVideoPlayer, type VideoThumbnail } from "expo-video";
 import { Button, Skeleton, Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
   type CSSTransitionProperties,
@@ -14,6 +14,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { supportLog } from "@/features/support/model/support-log";
+import { diag } from "@/shared/lib/diag-log";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { type MobileText, useText } from "@/shared/lib/text";
@@ -195,7 +196,24 @@ export function ChatVideoAttachment({
     if (posterWidth && posterHeight)
       rememberImageDimensions(attachment.id, { width: posterWidth, height: posterHeight });
   }, [attachment.id, posterWidth, posterHeight]);
-  const frame = attachmentFrame(poster?.thumbnail ?? knownImageDimensions(attachment.id), maxWidth, unknownRatio);
+  const known = knownImageDimensions(attachment.id);
+  const frame = attachmentFrame(poster?.thumbnail ?? known, maxWidth, unknownRatio);
+  const shown = useRef(Date.now());
+  const frameSource = poster ? "poster" : known ? "known" : "unknown";
+  useEffect(() => {
+    diag("media.videoFrame", {
+      id: attachment.id.slice(-8),
+      src: frameSource,
+      w: Math.round(frame.width),
+      h: Math.round(frame.height),
+      uri: Boolean(uri),
+      settled,
+      ms: Date.now() - shown.current,
+    });
+  }, [attachment.id, frameSource, frame.width, frame.height, uri, settled]);
+  useEffect(() => {
+    if (missing) diag("media.videoPosterMissing", { id: attachment.id.slice(-8), ms: Date.now() - shown.current });
+  }, [attachment.id, missing]);
   const failed = Boolean(query.error);
   const reducedMotion = useReducedMotion();
   const live = useMediaDownloadedBytes(serverId, attachment.id);

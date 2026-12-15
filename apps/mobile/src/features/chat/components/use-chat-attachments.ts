@@ -18,6 +18,7 @@ import { useMemo, useRef, useState } from "react";
 import { attachmentSizeBucket } from "@/features/analytics/events";
 import { reportMobileNotification, showFailureAlert } from "@/features/analytics/failure-reports";
 import { mobileAnalytics } from "@/features/analytics/mobile-analytics";
+import { diag } from "@/shared/lib/diag-log";
 import { isAndroid, isIOS } from "@/shared/lib/platform";
 import { readFileBase64 } from "@/shared/lib/read-file-base64";
 import { showPermissionSheet } from "@/shared/lib/state-feedback";
@@ -171,6 +172,7 @@ export function useChatAttachments(
     if (input.file) {
       if (input.file.size > TEAM_PROTOCOL_V2_MAX_FILE_BYTES)
         throw tooLarge(input.name, TEAM_PROTOCOL_V2_MAX_FILE_BYTES);
+      diag("media.prepare", { kind: input.mimeType.split("/")[0], bytes: input.file.size, dims: null, large: true });
       return { ...input, size: input.file.size, id: `mobile-draft-attachment-${++sequence.current}` };
     }
     if (!isPaddedBase64(input.base64)) throw new Error(t("mobile.chat.attachment.damaged"));
@@ -179,6 +181,7 @@ export function useChatAttachments(
       (input.base64.endsWith("==") ? 2 : input.base64.endsWith("=") ? 1 : 0);
     if (size > MOBILE_ATTACHMENT_BYTES) throw tooLarge(input.name, MOBILE_ATTACHMENT_BYTES);
     const dimensions = input.mimeType.startsWith("image/") ? imageDimensions(input.base64) : null;
+    diag("media.prepare", { kind: input.mimeType.split("/")[0], bytes: size, dims: dimensions ?? null });
     return {
       ...input,
       size,
@@ -352,8 +355,10 @@ export function useChatAttachments(
     if (result.canceled)
       mobileAnalytics.track("attachment_action", { action: "select", result: "cancelled", attachment_count: 0 });
     else
-      for (const asset of result.assets)
+      for (const asset of result.assets) {
+        diag("media.pick", { type: asset.type, w: asset.width, h: asset.height, ms: asset.duration ?? null });
         await (asset.type === "video" ? addFile : addPhotoFile)(asset.uri, photoName(asset));
+      }
   }
   function pasteText(text: string, onText: (text: string) => void) {
     if (text.length > LARGE_TEXT_LENGTH)

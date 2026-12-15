@@ -238,6 +238,12 @@ const HANDLE_MARGIN = 24;
 type ThinkingRow = Extract<ChatMessage, { kind: "thinking" }>;
 type MessageRowMessage = Exclude<ChatMessage, ThinkingRow> | ChatMarkerGroup;
 type VisibleMessage = MessageRowMessage | ThinkingRow;
+
+// How many photos and videos a row shows, for the diagnostics of a row that changes size.
+function mediaCount(row: VisibleMessage) {
+  if (row.kind !== "message" || !("attachments" in row)) return 0;
+  return (row.attachments ?? []).filter((file) => file.kind === "image" || file.mimeType.startsWith("video/")).length;
+}
 const ROW_STYLE = { paddingBottom: CHAT_ROW_GAP };
 const LIST_PADDING = 16;
 
@@ -2637,6 +2643,8 @@ export const ChatMessageList = memo(function ChatMessageList({
         diag("chat.rowResize", {
           index,
           kind: itemData.kind,
+          key: itemKey.slice(-8),
+          files: mediaCount(itemData),
           from: Math.round(previous),
           to: Math.round(size),
           offset: Math.round(motion.scrollOffset.get()),
@@ -2649,6 +2657,14 @@ export const ChatMessageList = memo(function ChatMessageList({
       if (measuredRows.current.scope !== sizeScope) measuredRows.current = { scope: sizeScope, ids: new Set() };
       if (!measuredRows.current.ids.has(itemKey)) {
         measuredRows.current.ids.add(itemKey);
+        if (mediaCount(itemData) && Math.abs(size - previous) >= 1)
+          diag("media.rowFirstMeasure", {
+            key: itemKey.slice(-8),
+            files: mediaCount(itemData),
+            from: Math.round(previous),
+            to: Math.round(size),
+            offset: Math.round(motion.scrollOffset.get()),
+          });
         remeasure.current = addRemeasure(remeasure.current, previous, size);
         if (remeasureTimer.current) clearTimeout(remeasureTimer.current);
         remeasureTimer.current = setTimeout(() => {

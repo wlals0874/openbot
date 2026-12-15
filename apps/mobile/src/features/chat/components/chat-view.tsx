@@ -241,6 +241,11 @@ function outboxRow(outbox: OutboxStore, message: OutboxMessage): ChatBubbleMessa
   let row = outboxRows.get(message);
   if (!row) {
     for (const file of message.files) if (file.dimensions) rememberImageDimensions(file.id, file.dimensions);
+    if (message.files.length)
+      diag("media.outboxRow", {
+        id: message.clientMessageId.slice(-8),
+        files: message.files.map((file) => ({ id: file.id.slice(-8), dims: file.dimensions ?? null })),
+      });
     row = outboxChatMessage(message, (file) => outbox.previewUri(message, file));
     outboxRows.set(message, row);
   }
@@ -600,7 +605,10 @@ export function ChatView({
   const messages = useMemo(() => {
     // Before the host's copy of a sent photo draws, so its first frame already has the photo's shape.
     for (const [id, dimensions] of confirmedAttachmentDimensions(projectedMessages, outboxMessages))
-      if (!knownImageDimensions(id)) rememberImageDimensions(id, dimensions);
+      if (!knownImageDimensions(id)) {
+        diag("media.confirm", { id: id.slice(-8), dims: dimensions });
+        rememberImageDimensions(id, dimensions);
+      }
     return presentChatMessages(
       queuedMessageIds.size ? projectedMessages.filter((item) => !queuedMessageIds.has(item.id)) : projectedMessages,
       pendingMessages,

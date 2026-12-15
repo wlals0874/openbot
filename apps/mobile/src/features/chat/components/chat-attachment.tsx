@@ -17,6 +17,7 @@ import { Pressable, useWindowDimensions, View } from "react-native";
 import Animated from "react-native-reanimated";
 import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
 import { useFullVisualPreference } from "@/features/settings/model/visual-preview";
+import { diag } from "@/shared/lib/diag-log";
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { MIRROR_IN_RTL } from "@/shared/lib/text-direction";
@@ -243,6 +244,20 @@ function ChatFileAttachment({
   const maxWidth = Math.min(MAX_FRAME_WIDTH, width - 80);
   const shape = decoded ?? dimensions;
   const frame = attachmentFrame(shape, maxWidth, UNKNOWN_RATIO);
+  const shown = useRef(Date.now());
+  const frameSource = decoded ? "decoded" : dimensions ? "known" : "unknown";
+  useEffect(() => {
+    if (!image) return;
+    diag("media.imageFrame", {
+      id: attachment.id.slice(-8),
+      src: frameSource,
+      w: Math.round(frame.width),
+      h: Math.round(frame.height),
+      uri: Boolean(uri),
+      local: Boolean(localUri),
+      ms: Date.now() - shown.current,
+    });
+  }, [image, attachment.id, frameSource, frame.width, frame.height, uri, localUri]);
   const failed = Boolean(query.error) || imageFailed;
   const preview = useAttachmentPreview(serverId, attachment);
   const previewable = preview.kind !== null;
@@ -328,6 +343,13 @@ function ChatFileAttachment({
                       style={FILL}
                       onLoad={({ source }) => {
                         setImageLoaded(true);
+                        diag("media.imageLoad", {
+                          id: attachment.id.slice(-8),
+                          w: source.width,
+                          h: source.height,
+                          same: Boolean(dimensions && sameShape(dimensions, source)),
+                          ms: Date.now() - shown.current,
+                        });
                         if (source.width <= 0 || source.height <= 0) return;
                         const size = { width: source.width, height: source.height };
                         if (dimensions && sameShape(dimensions, size)) return;

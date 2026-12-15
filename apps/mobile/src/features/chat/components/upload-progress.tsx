@@ -1,14 +1,17 @@
 import { useThemeColor } from "heroui-native/hooks";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
   type CSSTransitionProperties,
   cubicBezier,
   Easing,
+  type SharedValue,
   useAnimatedProps,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
+  withSequence,
   withTiming,
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
@@ -19,7 +22,8 @@ import { FILL } from "../model/attachment-frame";
 
 const GLIDE = 180;
 const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
-const UPLOAD_SETTLE_MS = GLIDE + 220;
+const SETTLE = Easing.bezier(0.23, 1, 0.32, 1);
+const UPLOAD_SETTLE_MS = 420;
 export const UPLOAD_BLUR_RADIUS = 24;
 
 export function useGlidingProgress(progress: number) {
@@ -31,9 +35,64 @@ export function useGlidingProgress(progress: number) {
   return value;
 }
 
-function useUploadRevealStyle(progress: number) {
-  const value = useGlidingProgress(progress);
-  return useAnimatedStyle(() => ({ opacity: value.get() }));
+// Progress keeps moving between the upload's reports: it eases to each one, then creeps a little
+// further toward the end, never past CREEP_CAP and never back. The last stretch eases out to the end.
+const CREEP_CAP = 0.9;
+const CREEP_SHARE = 0.35;
+const CREEP_MS = 2400;
+const REACH_MS = 280;
+const FINISH_MS = 320;
+
+export function useCreepingProgress(progress: number) {
+  const reducedMotion = useReducedMotion();
+  const value = useSharedValue(progress);
+  useEffect(() => {
+    if (reducedMotion) {
+      value.set(progress);
+      return;
+    }
+    if (progress >= 1) {
+      value.set(withTiming(1, { duration: FINISH_MS, easing: SETTLE }));
+      return;
+    }
+    const from = Math.max(progress, value.get());
+    const reach = withTiming(from, { duration: REACH_MS, easing: SETTLE });
+    value.set(
+      from >= CREEP_CAP
+        ? reach
+        : withSequence(
+            reach,
+            withTiming(from + (CREEP_CAP - from) * CREEP_SHARE, {
+              duration: CREEP_MS,
+              easing: Easing.out(Easing.quad),
+            }),
+          ),
+    );
+  }, [progress, reducedMotion, value]);
+  return value;
+}
+
+// Whether the photo flying from the composer has landed on its row. A row with no flight has.
+export const PhotoLandedContext = createContext<SharedValue<boolean> | null>(null);
+const VEIL_IN_MS = 520;
+
+// How much of the upload blur shows. A photo lands sharp, as it left the composer, and the blur
+// gathers over it after that, so the flight hands over without a jump.
+function useUploadVeil() {
+  const reducedMotion = useReducedMotion();
+  const landed = useContext(PhotoLandedContext);
+  const veil = useSharedValue(1);
+  useAnimatedReaction(
+    () => landed?.get() ?? true,
+    (now, before) => {
+      if (!now) veil.set(0);
+      else if (before === false && !reducedMotion)
+        veil.set(withTiming(1, { duration: VEIL_IN_MS, easing: Easing.inOut(Easing.quad) }));
+      else if (before !== true) veil.set(1);
+    },
+    [reducedMotion],
+  );
+  return veil;
 }
 
 export function useUploadReveal(upload: number | undefined) {
@@ -47,7 +106,11 @@ export function useUploadReveal(upload: number | undefined) {
     return () => clearTimeout(timer);
   }, [upload]);
   const shownUpload = upload ?? (lingering ? 1 : undefined);
-  return { shownUpload, revealStyle: useUploadRevealStyle(shownUpload ?? 1) };
+  const value = useCreepingProgress(shownUpload ?? 1);
+  const veil = useUploadVeil();
+  const revealStyle = useAnimatedStyle(() => ({ opacity: value.get() }));
+  const veilStyle = useAnimatedStyle(() => ({ opacity: veil.get() * (1 - value.get()) }));
+  return { shownUpload, revealStyle, veilStyle };
 }
 
 const CIRCLE_SIZE = 22;
@@ -135,7 +198,7 @@ export interface UploadCancel {
 export function MediaUploadRing({ progress, cancel }: { progress: number | undefined; cancel?: UploadCancel }) {
   const reducedMotion = useReducedMotion();
   const shown = progress !== undefined && progress < 1;
-  const value = useGlidingProgress(Math.max(RING_START, progress ?? 1));
+  const value = useCreepingProgress(Math.max(RING_START, progress ?? 1));
   const turn = useSharedValue(0);
   useEffect(() => {
     if (reducedMotion || !shown) return;

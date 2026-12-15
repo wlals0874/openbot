@@ -226,6 +226,7 @@ import {
 } from "./composer-emerge";
 import { ReplyMorphWords, useReplyMorph } from "./reply-morph-surface";
 import { SendGhostContext, type SendGhostRegistration } from "./send-ghost";
+import { PhotoLandedContext } from "./upload-progress";
 import { HistoryShownContext } from "./use-history-shown";
 import { KeptOpenContext } from "./use-kept-open";
 import { PreviewListContext } from "./use-list-settled";
@@ -380,9 +381,10 @@ function PhotoFlightTarget({ children, flightId }: PropsWithChildren<{ flightId:
   const hidesForGhost = useAnimatedStyle(() => ({
     opacity: sendRowHidden(revealed?.get(), flightId) ? 0 : 1,
   }));
+  const landed = useDerivedValue(() => !sendRowHidden(revealed?.get(), flightId));
   return (
     <Animated.View ref={targetRef} collapsable={false} style={[PHOTO_TARGET, hidesForGhost]}>
-      {children}
+      <PhotoLandedContext value={landed}>{children}</PhotoLandedContext>
     </Animated.View>
   );
 }

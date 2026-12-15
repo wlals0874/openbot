@@ -234,7 +234,7 @@ function ChatFileAttachment({
   const [decoded, setDecoded] = useState<ImageDimensions | null>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
-  const { shownUpload, revealStyle } = useUploadReveal(upload);
+  const { shownUpload, veilStyle } = useUploadReveal(upload);
   const { width } = useWindowDimensions();
   const { download, request } = useAttachmentDownload(serverId, attachment);
   const tooLarge = download === "desktop";
@@ -334,43 +334,43 @@ function ChatFileAttachment({
                     className="rounded-none"
                     style={FILL}
                   />
+                  <Image
+                    source={uri}
+                    placeholder={thumbhashPlaceholder(attachment)}
+                    placeholderContentFit="contain"
+                    transition={localUri ? 0 : 220}
+                    contentFit="contain"
+                    accessibilityLabel={attachment.name}
+                    style={FILL}
+                    onLoad={({ source }) => {
+                      setImageLoaded(true);
+                      diag("media.imageLoad", {
+                        id: attachment.id.slice(-8),
+                        w: source.width,
+                        h: source.height,
+                        same: Boolean(dimensions && sameShape(dimensions, source)),
+                        ms: Date.now() - shown.current,
+                      });
+                      if (source.width <= 0 || source.height <= 0) return;
+                      const size = { width: source.width, height: source.height };
+                      if (dimensions && sameShape(dimensions, size)) return;
+                      rememberImageDimensions(attachment.id, size);
+                      setDecoded(size);
+                    }}
+                    onError={() => setImageFailed(true)}
+                  />
                   {shownUpload !== undefined && uri ? (
-                    <Image
-                      source={uri}
-                      blurRadius={UPLOAD_BLUR_RADIUS}
-                      transition={0}
-                      contentFit="contain"
-                      accessible={false}
-                      style={FILL}
-                    />
+                    <Animated.View pointerEvents="none" style={[FILL, veilStyle]}>
+                      <Image
+                        source={uri}
+                        blurRadius={UPLOAD_BLUR_RADIUS}
+                        transition={0}
+                        contentFit="contain"
+                        accessible={false}
+                        style={FILL}
+                      />
+                    </Animated.View>
                   ) : null}
-                  <Animated.View style={[FILL, revealStyle]}>
-                    <Image
-                      source={uri}
-                      placeholder={thumbhashPlaceholder(attachment)}
-                      placeholderContentFit="contain"
-                      transition={localUri ? 0 : 220}
-                      contentFit="contain"
-                      accessibilityLabel={attachment.name}
-                      style={FILL}
-                      onLoad={({ source }) => {
-                        setImageLoaded(true);
-                        diag("media.imageLoad", {
-                          id: attachment.id.slice(-8),
-                          w: source.width,
-                          h: source.height,
-                          same: Boolean(dimensions && sameShape(dimensions, source)),
-                          ms: Date.now() - shown.current,
-                        });
-                        if (source.width <= 0 || source.height <= 0) return;
-                        const size = { width: source.width, height: source.height };
-                        if (dimensions && sameShape(dimensions, size)) return;
-                        rememberImageDimensions(attachment.id, size);
-                        setDecoded(size);
-                      }}
-                      onError={() => setImageFailed(true)}
-                    />
-                  </Animated.View>
                 </>
               )}
             </Pressable>

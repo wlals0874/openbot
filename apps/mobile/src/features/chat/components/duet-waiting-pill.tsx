@@ -34,7 +34,8 @@ const DOT_X = 16;
 const LABEL_X = DOT_X + DOT + 10;
 const PAD_RIGHT = 16;
 // What a reply that grows out of this pill starts from: its round ends, its faint outline, no fill,
-// and its dot with the words past it.
+// and its dot with the words past it. It first closes in to the width of its dots, as it does when
+// its task ends, and the reply grows out of that.
 export const DUET_PILL_LOOK = {
   radius: DUET_PILL.height / 2,
   labelX: LABEL_X,
@@ -43,6 +44,7 @@ export const DUET_PILL_LOOK = {
   outlined: true,
   filled: false,
   dot: { x: DOT_X, size: DOT },
+  closesTo: DUET_PILL.dotsWidth,
 };
 const DOTS_SIZE = 7;
 const WAVE_MS = 1000;

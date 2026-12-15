@@ -115,6 +115,8 @@ export type PillLook = {
   outlined: boolean;
   filled: boolean;
   dot: { x: number; size: number } | null;
+  // How wide the surface closes in to before its reply grows out of it. Null: it grows as it is.
+  closesTo: number | null;
 };
 export type ReplyPills = {
   entries: Map<string, ReplyPill>;

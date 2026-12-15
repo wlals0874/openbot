@@ -122,6 +122,13 @@ export function morphDuration(start: MorphStart | null, morphMs: number, fadeMs:
   return start ? morphMs : fadeMs;
 }
 
+// The surface drawn in from its far edge by `by` points times `share`, before it grows: a duet pill
+// first closes in around its dot, so even a reply no wider than the pill is seen growing.
+export function morphNarrowed<T extends MorphStart>(start: T, by: number, share: number): T {
+  "worklet";
+  return { ...start, right: start.right + by * clamp01(share) };
+}
+
 // A reply can get more words while its surface grows. The pill keeps its place and its size, so the
 // room the bubble gained lies past its far edges.
 export function morphInsetsNow(start: MorphStart, now: MorphSize): MorphInsets {

@@ -16,6 +16,7 @@ import {
   morphGrowth,
   morphInsets,
   morphLabelOpacity,
+  morphNarrowed,
   morphRadius,
   morphRise,
   morphShape,
@@ -333,5 +334,18 @@ describe("reply morph words", () => {
     const insets = { left: 40, top: 20, right: 100, bottom: 60 };
     const frame = morphFrame(insets, 0.5, 0.25);
     expect(frame).toEqual({ left: 20, top: 15, right: 50, bottom: 45 });
+  });
+});
+
+describe("reply morph close-in", () => {
+  it("draws the pill in from its far edge only, then grows from there", () => {
+    const start = { left: 0, top: 0, right: 10, bottom: 4, width: 130, height: 48 };
+    expect(morphNarrowed(start, 56, 0)).toEqual(start);
+    expect(morphNarrowed(start, 56, 0.5)).toEqual({ ...start, right: 38 });
+    expect(morphNarrowed(start, 56, 2)).toEqual({ ...start, right: 66 });
+    const closed = morphNarrowed(start, 56, 1);
+    const size = { width: 130, height: 48 };
+    expect(130 - closed.right - closed.left).toBe(64);
+    expect(morphShape(closed, size, GROWN, PILL_RADIUS, BUBBLE_RADIUS).right).toBeCloseTo(0, 9);
   });
 });

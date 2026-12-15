@@ -21,6 +21,7 @@ import Animated, {
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
+  withDelay,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
@@ -37,6 +38,7 @@ import {
   morphFrom,
   morphGrowth,
   morphLabelOpacity,
+  morphNarrowed,
   morphShape,
   morphTrail,
   morphWordsClip,
@@ -70,8 +72,12 @@ const NO_SIZE = { width: 0, height: 0 };
 const HIDE_AFTER_FRAMES = 2;
 // The duet pill's own word swap: the words going rise out by this much and the words coming rise in.
 const WORDS_RISE = 6;
+// How long a pill takes to close in before its reply grows out of it, its status words going as it
+// does. Without it a one-line reply barely wider than the pill only swapped its words on the phone.
+const CLOSE_MS = 220;
+const CLOSE_EASE = { easing: Easing.bezier(0.25, 0.1, 0.25, 1), reduceMotion: ReduceMotion.Never };
 
-type Start = MorphStart & { pillWidth: number };
+type Start = MorphStart & { pillWidth: number; closeBy: number };
 type Clip = { radius: number; shifts: MorphShift[] };
 type Appear = { opacity: number; scale: number };
 
@@ -111,6 +117,8 @@ export function useReplyMorph(
   const box = useSharedValue<MorphSize | null>(null);
   const resolved = useSharedValue(!pill);
   const hideIn = useSharedValue(0);
+  // How far the pill has closed in, 0 to 1, before the progress starts.
+  const closed = useSharedValue(0);
   const tries = useSharedValue(0);
   const shownWidth = useSharedValue(-1);
   const shownHeight = useSharedValue(-1);
@@ -178,7 +186,8 @@ export function useReplyMorph(
       const grown = ready
         ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
         : null;
-      if (from && grown) start.set({ ...grown, pillWidth: from.width });
+      const closeBy = from && grown && look?.closesTo ? Math.max(0, from.width - look.closesTo) : 0;
+      if (from && grown) start.set({ ...grown, pillWidth: from.width, closeBy });
       // A row that leaves is put out in the frame its surface takes over, so only one pill shows.
       if (hide && !standing) {
         if (grown) hideIn.set(HIDE_AFTER_FRAMES);
@@ -198,12 +207,14 @@ export function useReplyMorph(
         shownWidth.set(bubble.width);
         shownHeight.set(bubble.height);
       }
-      progress.set(
-        withTiming(1, { ...LINEAR, duration: morphDuration(grown, morphMs, REDUCED_FADE_MS) }, () => {
-          "worklet";
-          scheduleOnRN(finish);
-        }),
-      );
+      const grow = withTiming(1, { ...LINEAR, duration: morphDuration(grown, morphMs, REDUCED_FADE_MS) }, () => {
+        "worklet";
+        scheduleOnRN(finish);
+      });
+      if (closeBy > 0) {
+        closed.set(withTiming(1, { ...CLOSE_EASE, duration: CLOSE_MS }));
+        progress.set(withDelay(CLOSE_MS, grow));
+      } else progress.set(grow);
     },
     pill !== null || trails,
   );
@@ -220,15 +231,19 @@ export function useReplyMorph(
     if (!pill) return;
     pill.taken = true;
     // The real bubble is owed even if no frame ever comes.
-    const timer = setTimeout(() => {
-      progress.set(1);
-      finish();
-      handOver();
-    }, morphMs * 3);
+    const timer = setTimeout(
+      () => {
+        progress.set(1);
+        finish();
+        handOver();
+      },
+      (morphMs + CLOSE_MS) * 3,
+    );
     return () => clearTimeout(timer);
   }, [pill, progress, finish, handOver, morphMs]);
   const surface = useAnimatedStyle(() => {
-    const from = start.get();
+    const kept = start.get();
+    const from = kept && morphNarrowed(kept, kept.closeBy, closed.get());
     const p = progress.get();
     const now = box.get();
     const shown = shownSize(shownWidth.get(), shownHeight.get());
@@ -267,9 +282,11 @@ export function useReplyMorph(
   const dotShown = useAnimatedStyle(() => ({
     opacity: start.get() ? morphLabelOpacity(progress.get()) : 0,
   }));
+  // The status words go as the pill closes in, or over the start of the growth without that.
   const status = useAnimatedStyle(() => {
     const from = start.get();
-    const shown = from ? morphLabelOpacity(progress.get()) : 0;
+    const going = from && from.closeBy > 0 ? 1 - closed.get() : 1;
+    const shown = from ? Math.min(going, morphLabelOpacity(progress.get())) : 0;
     return {
       opacity: shown,
       transform: [{ translateY: look ? -WORDS_RISE * (1 - shown) : 0 }],
@@ -319,7 +336,7 @@ export function useReplyMorph(
     ) : null;
   const active = pill !== null || trails;
   const rise = look ? WORDS_RISE : 0;
-  const words = { progress, start, box, shownWidth, shownHeight, radius, pillRadius, rise, clips: active };
+  const words = { progress, start, closed, box, shownWidth, shownHeight, radius, pillRadius, rise, clips: active };
   return { active, morphing: active && morphing, rootRef, surface, fill, words, label };
 }
 
@@ -337,11 +354,12 @@ export function ReplyMorphWords({
   // The bubble's padding. The layers have the bubble's own size, so its words are padded in here.
   className?: string;
 }>) {
-  const { progress, start, box, shownWidth, shownHeight, radius, pillRadius, rise, clips } = morph;
+  const { progress, start, closed, box, shownWidth, shownHeight, radius, pillRadius, rise, clips } = morph;
   const scale = PixelRatio.get();
   const firstLine = FIRST_LINE_PADDING + FIRST_LINE_TEXT * useFontScale();
   const clip = useDerivedValue<Clip>(() => {
-    const from = start.get();
+    const begun = start.get();
+    const from = begun && morphNarrowed(begun, begun.closeBy, closed.get());
     const kept = box.get();
     const shown = shownSize(shownWidth.get(), shownHeight.get());
     const now = shown ?? kept ?? from ?? NO_SIZE;
@@ -350,7 +368,8 @@ export function ReplyMorphWords({
     return { radius: shape.radius, shifts: morphClipShifts(shape) };
   });
   const shown = useAnimatedStyle(() => {
-    const from = start.get();
+    const kept = start.get();
+    const from = kept && morphNarrowed(kept, kept.closeBy, closed.get());
     const shift = clip.get().shifts[4];
     const now = shownSize(shownWidth.get(), shownHeight.get()) ?? box.get() ?? from ?? NO_SIZE;
     const opacity = morphWordsOpacity(from, now, progress.get(), firstLine);

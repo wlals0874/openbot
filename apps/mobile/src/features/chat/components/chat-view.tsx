@@ -1124,6 +1124,8 @@ export function ChatView({
 
   const [stoppingTurnId, setStoppingTurnId] = useState<string | null>(null);
   const stopping = stoppingTurnId !== null && stoppingTurnId === activeTurnId;
+  const holdForStop = motion.holdForStop;
+  useEffect(() => holdForStop(stopping), [holdForStop, stopping]);
 
   const requestStop = useMemo(() => {
     if (!stopTurn || !activeTurnId) return undefined;

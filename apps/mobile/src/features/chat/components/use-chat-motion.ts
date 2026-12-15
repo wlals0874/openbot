@@ -60,6 +60,7 @@ import {
 import {
   CHAT_EASE_IN_OUT,
   CHAT_EASE_OUT,
+  CHAT_MOTION,
   CHAT_SPRING,
   LATEST_HIDE_DISTANCE,
   LATEST_SHOW_DISTANCE,
@@ -648,6 +649,9 @@ export function useChatMotion(
   );
   const growth = useRef(false);
   const sendUntil = useRef(0);
+  // A stop the person asked for: the run's last rows (its failed step, its summary) come and go in a
+  // moment, so the list holds still for them and goes once to where the end is when they have folded.
+  const stopHold = useRef(false);
   const setComposerEmpty = useCallback((empty: boolean) => {
     composerEmpty.current = empty;
   }, []);
@@ -1158,6 +1162,8 @@ export function useChatMotion(
           return;
         }
       }
+      // While a stop is on its way, the rows the run leaves on its way out stay below the end.
+      if (stopHold.current && height > previous) return;
       if (engineEnd.current && (!(growth.current || sendPinned.current) || height <= previous)) {
         moveTo({ owner: "growth", push: false });
         return;
@@ -1189,6 +1195,30 @@ export function useChatMotion(
       header,
       leadTop,
     ],
+  );
+  const stopRelease = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdForStop = useCallback(
+    (on: boolean) => {
+      if (stopHold.current === on) return;
+      if (stopRelease.current !== null) clearTimeout(stopRelease.current);
+      stopRelease.current = null;
+      if (on) {
+        stopHold.current = true;
+        return;
+      }
+      stopRelease.current = setTimeout(() => {
+        stopRelease.current = null;
+        stopHold.current = false;
+        if (shown.current && !pending.current && followLatest.current) moveTo({ owner: "growth", push: false });
+      }, CHAT_MOTION.replyAppear + COMPOSER_SETTLE_MS);
+    },
+    [moveTo],
+  );
+  useEffect(
+    () => () => {
+      if (stopRelease.current !== null) clearTimeout(stopRelease.current);
+    },
+    [],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
   // A growth the composer told before its layout: the room under the list heads for its height already,
@@ -1947,6 +1977,7 @@ export function useChatMotion(
         if (target === null) {
           growth.current = true;
           setStopped(false);
+          if (stopHold.current) return;
           // A reply moves the list on the send's curve, whether it comes alone or in a batch.
           moveTo({ owner: "arrival", push: true });
           return;
@@ -2059,6 +2090,7 @@ export function useChatMotion(
       onContentSizeChange,
       onComposerLayout,
       growComposer,
+      holdForStop,
       onScrollBeginDrag,
       onScrollEndDrag,
       beginSend,
@@ -2121,6 +2153,7 @@ export function useChatMotion(
       onContentSizeChange,
       onComposerLayout,
       growComposer,
+      holdForStop,
       onScrollBeginDrag,
       onScrollEndDrag,
       beginSend,

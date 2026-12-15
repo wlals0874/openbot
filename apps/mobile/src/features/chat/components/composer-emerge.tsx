@@ -38,6 +38,7 @@ import {
   WAITING_FADE_MS,
 } from "../model/chat-motion-tokens";
 import { withChatSpring } from "../model/chat-spring";
+import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { type ListFrame, placeInList } from "./list-frame";
 
 // Rows that join the end of the list start out behind the composer and are pushed into view. The
@@ -133,13 +134,16 @@ export function ComposerEmerge({
   const squashFrom = useSharedValue<number>(CHAT_SCALE.sendSoftFrom);
   const clear = useSharedValue(0);
   const shown = useSharedValue(1);
+  // The duet's row puts itself out once its reply's surface is placed on it (ChatActivityRow).
+  const holds = useContext(ChatMotionTuningContext).duetWaiting && !reducedMotion;
   // A leaving row fades where it stands. Once it is gone it keeps its room unseen: a row pushed down
   // by the reply above it must not show up again at the composer's edge. Gone is also set on the view
   // itself, so it lands in the same commit as the reply that pushes the row down.
   useLayoutEffect(() => {
     if (gone) shown.set(0);
+    else if (holds) shown.set(1);
     else shown.set(leaving ? withTiming(0, { duration: WAITING_FADE_MS, reduceMotion: ReduceMotion.Never }) : 1);
-  }, [gone, leaving, shown]);
+  }, [gone, leaving, shown, holds]);
   const cardRef = edge?.cardRef;
   const moving = edge?.moving;
   const list = edge?.list;

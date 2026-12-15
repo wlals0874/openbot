@@ -7,6 +7,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,7 +22,9 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedRef,
+  useAnimatedStyle,
   useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import { BloubAvatarPreview } from "@/features/agents/components/bloub-avatar";
@@ -50,6 +53,7 @@ import {
   ROW_IN,
   ROW_ORIGIN,
   STATUS_PILL,
+  WAITING_FADE_MS,
 } from "../model/chat-motion-tokens";
 import { pillMinWidth } from "../model/reply-morph";
 import {
@@ -78,6 +82,9 @@ const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 // them on the same curve. A leaving view is drawn outside the layout, so the two never stack; a
 // change of height reaches the list as content growth and moves on its follow curve.
 const LABEL_IN = FadeIn.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
+// The duet's row that leaves for its reply stays whole until the reply's surface is placed on it, so
+// the two never show a gap. Unless a surface takes it this long, it fades as other rows do.
+const LEAVE_HOLD_MS = 400;
 const LABEL_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduceMotion(ReduceMotion.Never);
 
 // The status surface of a waiting row whose reply is taking over. The reply's bubble grows out of it
@@ -92,6 +99,8 @@ export type ReplyPill = PillOffer & {
   look?: PillLook;
   // The colour of the look's dot.
   accent?: ColorValue;
+  // The row's own pill, put out by the surface that takes it over in the frame the surface is placed.
+  hide?: SharedValue<number>;
   standing: boolean;
   handed?: (token: string) => void;
 };
@@ -230,6 +239,21 @@ export function ChatActivityRow({
   const current = issue ? pillTask(task, turnId, leaving, issue) : null;
   if (current !== task) setTask(current);
   const token = pills && current ? pillToken(pills.room, key, current.serial) : undefined;
+  const holds = duet && !reducedMotion;
+  const handedOff = useSharedValue(0);
+  useEffect(() => {
+    // A row that outlives its task and stands for the next one is shown again.
+    if (!holds || !leaving) {
+      handedOff.set(0);
+      return;
+    }
+    const timer = setTimeout(
+      () => handedOff.set(withTiming(1, { duration: WAITING_FADE_MS, reduceMotion: ReduceMotion.Never })),
+      entries ? LEAVE_HOLD_MS : 0,
+    );
+    return () => clearTimeout(timer);
+  }, [holds, leaving, entries, handedOff]);
+  const handedStyle = useAnimatedStyle(() => ({ opacity: 1 - handedOff.get() }));
   const place = useCallback(() => {
     if (!slots || !list || !token) return;
     scheduleOnUI(() => {
@@ -298,6 +322,7 @@ export function ChatActivityRow({
       look: duet ? DUET_PILL_LOOK : undefined,
       // An icon stands where the dot was for a step that has one.
       accent: duet && !(spec.step && STEP_ICONS[spec.step]) ? agentColor : undefined,
+      hide: holds ? handedOff : undefined,
       standing: !leaving,
       handed,
       taken: false,
@@ -309,12 +334,27 @@ export function ChatActivityRow({
       retirePill(pill, Date.now(), PILL_KEEP_MS);
       setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, token, label, foreground, muted, duet, place, handed, agentColor, spec.step]);
+  }, [
+    entries,
+    leaving,
+    key,
+    token,
+    label,
+    foreground,
+    muted,
+    duet,
+    place,
+    handed,
+    agentColor,
+    spec.step,
+    holds,
+    handedOff,
+  ]);
   return (
     <Animated.View
       // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.
       entering={reducedMotion ? REDUCED_FADE_IN : duet ? undefined : ROW_IN}
-      style={ROW_ORIGIN}
+      style={[ROW_ORIGIN, holds ? handedStyle : undefined]}
     >
       <Pressable
         accessible

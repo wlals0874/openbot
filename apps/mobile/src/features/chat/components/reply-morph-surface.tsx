@@ -99,6 +99,7 @@ export function useReplyMorph(
   const pillRadius = look?.radius ?? STATUS_PILL.radius;
   const outline = look ? (look.outlined ? 1 : 0) : 1;
   const token = pill?.token;
+  const hide = pill?.hide;
   const progress = useSharedValue(pill ? 0 : 1);
   const start = useSharedValue<Start | null>(null);
   // The bubble's size now. A reply can get more words while its surface grows.
@@ -167,6 +168,8 @@ export function useReplyMorph(
         ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
         : null;
       if (from && grown) start.set({ ...grown, pillWidth: from.width });
+      // A row that leaves is put out in the frame its surface takes over, so only one pill shows.
+      if (hide && !standing) hide.set(grown ? 1 : withTiming(1, { ...LINEAR, duration: REDUCED_FADE_MS }));
       // The top is logged as measured, so a row above that moved still shows.
       if (measuredFrom && placed && bubble)
         scheduleOnRN(

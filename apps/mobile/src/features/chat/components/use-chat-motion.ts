@@ -110,6 +110,8 @@ const SEND_LIFT_HOLD_MS = 1200;
 const COMPOSER_STEP = 12;
 // The composer counts as resizing until it has kept its height this long.
 const COMPOSER_SETTLE_MS = 300;
+// A stop holds growth until the server ends the turn; past this the hold lets go anyway.
+const STOP_HOLD_MAX_MS = 4000;
 // The composer's shape curve (chat-composer), which a growth it tells ahead of time runs on.
 const COMPOSER_GROW_EASING = Easing.bezier(0.23, 1, 0.32, 1);
 // A window of older rows has no latest rows below it, so going to the latest swaps the whole list.
@@ -1202,15 +1204,18 @@ export function useChatMotion(
       if (stopHold.current === on) return;
       if (stopRelease.current !== null) clearTimeout(stopRelease.current);
       stopRelease.current = null;
-      if (on) {
-        stopHold.current = true;
-        return;
-      }
-      stopRelease.current = setTimeout(() => {
+      const release = () => {
         stopRelease.current = null;
         stopHold.current = false;
         if (shown.current && !pending.current && followLatest.current) moveTo({ owner: "growth", push: false });
-      }, CHAT_MOTION.replyAppear + COMPOSER_SETTLE_MS);
+      };
+      if (on) {
+        stopHold.current = true;
+        // A stop the server never confirms would hold growth for good.
+        stopRelease.current = setTimeout(release, STOP_HOLD_MAX_MS);
+        return;
+      }
+      stopRelease.current = setTimeout(release, CHAT_MOTION.replyAppear + COMPOSER_SETTLE_MS);
     },
     [moveTo],
   );

@@ -347,6 +347,7 @@ const userEntrance = (delay: number) => FadeIn.delay(delay).duration(REDUCED_FAD
 const REPLY_APPEAR = { duration: CHAT_MOTION.replyAppear, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
 const REPLY_ORIGIN = { transformOrigin: "0% 0%" } as const;
 const BUBBLE_CORNER = { borderCurve: "circular", borderRadius: 22 } as const;
+const MORPH_CLIPS = { overflow: "hidden" } as const;
 // A reply waiting for its first word, or handing over from its waiting row, takes no room: words
 // that already arrived stay out of sight until it rises.
 const FOLDED = { height: 0, overflow: "hidden" } as const;
@@ -450,15 +451,22 @@ function ChatBubble({
       {agent ? (
         <Animated.View
           pointerEvents="none"
-          className={morph.active ? `border-border ${fill ? "" : "bg-control/60"}` : fill ? undefined : "bg-control/60"}
+          className={morph.active ? "border-border" : fill ? undefined : "bg-control/60"}
           style={[
             BUBBLE_CORNER,
             StyleSheet.absoluteFill,
             REPLY_ORIGIN,
-            fill ? { backgroundColor: fill } : null,
+            morph.active ? MORPH_CLIPS : fill ? { backgroundColor: fill } : null,
             morph.active ? morph.surface : background,
           ]}
         >
+          {/* The growing surface's fill comes in on its own, so it can start clear like its pill. */}
+          {morph.active ? (
+            <Animated.View
+              className={fill ? undefined : "bg-control/60"}
+              style={[StyleSheet.absoluteFill, fill ? { backgroundColor: fill } : null, morph.fill]}
+            />
+          ) : null}
           {morph.label}
         </Animated.View>
       ) : null}

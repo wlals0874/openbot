@@ -33,14 +33,16 @@ const DOT = 8;
 const DOT_X = 16;
 const LABEL_X = DOT_X + DOT + 10;
 const PAD_RIGHT = 16;
-// What a reply that grows out of this pill starts from: its round ends, its words past the dot, no
-// outline once it is open.
+// What a reply that grows out of this pill starts from: its round ends, its faint outline, no fill,
+// and its dot with the words past it.
 export const DUET_PILL_LOOK = {
   radius: DUET_PILL.height / 2,
   labelX: LABEL_X,
   labelRight: PAD_RIGHT,
   height: DUET_PILL.height,
-  outlined: false,
+  outlined: true,
+  filled: false,
+  dot: { x: DOT_X, size: DOT },
 };
 const DOTS_SIZE = 7;
 const WAVE_MS = 1000;

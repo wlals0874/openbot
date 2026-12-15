@@ -242,6 +242,14 @@ export function useReplyMorph(
       borderWidth: outline * (1 - morphGrowth(p)),
     };
   });
+  // A pill without a fill starts the surface clear: the bubble's grey comes in as it grows.
+  const fill = useAnimatedStyle(() => {
+    const from = start.get();
+    return { opacity: from && look && !look.filled ? morphGrowth(progress.get()) : 1 };
+  });
+  const dotShown = useAnimatedStyle(() => ({
+    opacity: start.get() ? morphLabelOpacity(progress.get()) : 0,
+  }));
   const status = useAnimatedStyle(() => {
     const from = start.get();
     return {
@@ -251,28 +259,48 @@ export function useReplyMorph(
         : 0,
     };
   });
+  const dot = look?.dot;
   const label =
     pill && morphing ? (
-      <Animated.View
-        pointerEvents="none"
-        accessible={false}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-        style={[
-          look
-            ? { position: "absolute", left: look.labelX, top: 0, height: look.height, justifyContent: "center" }
-            : { position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY },
-          status,
-        ]}
-      >
-        <Typography.Paragraph type="body-sm" numberOfLines={look ? 1 : LABEL_LINES} style={{ color: pill.color }}>
-          {pill.label}
-        </Typography.Paragraph>
-      </Animated.View>
+      <>
+        {dot && pill.accent ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              {
+                position: "absolute",
+                left: dot.x,
+                top: (look.height - dot.size) / 2,
+                width: dot.size,
+                height: dot.size,
+                borderRadius: dot.size / 2,
+                backgroundColor: pill.accent,
+              },
+              dotShown,
+            ]}
+          />
+        ) : null}
+        <Animated.View
+          pointerEvents="none"
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[
+            look
+              ? { position: "absolute", left: look.labelX, top: 0, height: look.height, justifyContent: "center" }
+              : { position: "absolute", left: STATUS_PILL.paddingX, top: STATUS_PILL.paddingY },
+            status,
+          ]}
+        >
+          <Typography.Paragraph type="body-sm" numberOfLines={look ? 1 : LABEL_LINES} style={{ color: pill.color }}>
+            {pill.label}
+          </Typography.Paragraph>
+        </Animated.View>
+      </>
     ) : null;
   const active = pill !== null || trails;
   const words = { progress, start, box, shownWidth, shownHeight, radius, pillRadius, clips: active };
-  return { active, morphing: active && morphing, rootRef, surface, words, label };
+  return { active, morphing: active && morphing, rootRef, surface, fill, words, label };
 }
 
 // The words of a reply that grows out of its pill. They are laid out once, at the bubble's final

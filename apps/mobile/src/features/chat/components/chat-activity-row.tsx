@@ -90,12 +90,23 @@ export type ReplyPill = PillOffer & {
   label: string;
   color: ColorValue;
   look?: PillLook;
+  // The colour of the look's dot.
+  accent?: ColorValue;
   standing: boolean;
   handed?: (token: string) => void;
 };
 // How a surface other than the status pill is drawn, so its reply grows out of what was on screen:
-// its corner, where its words sit across its height, and whether it has an outline.
-export type PillLook = { radius: number; labelX: number; labelRight: number; height: number; outlined: boolean };
+// its corner, where its words sit across its height, whether it has an outline or a fill, and the
+// dot before its words.
+export type PillLook = {
+  radius: number;
+  labelX: number;
+  labelRight: number;
+  height: number;
+  outlined: boolean;
+  filled: boolean;
+  dot: { x: number; size: number } | null;
+};
 export type ReplyPills = {
   entries: Map<string, ReplyPill>;
   slots: SharedValue<PillSlots>;
@@ -285,6 +296,8 @@ export function ChatActivityRow({
       label,
       color: duet ? muted : foreground,
       look: duet ? DUET_PILL_LOOK : undefined,
+      // An icon stands where the dot was for a step that has one.
+      accent: duet && !(spec.step && STEP_ICONS[spec.step]) ? agentColor : undefined,
       standing: !leaving,
       handed,
       taken: false,
@@ -296,7 +309,7 @@ export function ChatActivityRow({
       retirePill(pill, Date.now(), PILL_KEEP_MS);
       setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, token, label, foreground, muted, duet, place, handed]);
+  }, [entries, leaving, key, token, label, foreground, muted, duet, place, handed, agentColor, spec.step]);
   return (
     <Animated.View
       // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.

@@ -97,6 +97,9 @@ const SEND_GROWTH_MS = 700;
 // The thinking row joins after a send once the push has covered about 95% of its way, and well
 // inside SEND_GROWTH_MS, so its own push runs on the same curve.
 const THINKING_JOIN_MS = 300;
+// A thinking row let in after a send keeps its room reserved this long at most, waiting for the
+// content to grow by it.
+const THINKING_RESERVE_MS = 400;
 // How long the growth of a reply that replaces the thinking row stays on the push curve.
 const REPLY_UNFOLD_MS = 450;
 // After a send, the keyboard swaps its suggestion bar for the empty field's one. For this long the
@@ -605,16 +608,62 @@ export function useChatMotion(
   );
   const growth = useRef(false);
   const sendUntil = useRef(0);
+  // A send aims at where the list ends once everything it brings has settled, so the push is one move:
+  // the composer at its empty height while it still shrinks from the sent text, and the room of a
+  // thinking row that waits to join. Without these the push aimed past the end, then came back twice.
+  const composerEmpty = useRef(false);
+  const emptyComposer = useRef(0);
+  const sendComposer = useRef(0);
+  const thinkingRoom = useRef(0);
+  const thinkingWaits = useRef(false);
+  const thinkingReserve = useRef(0);
+  const thinkingReserveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const endOffset = useCallback(() => {
     const m = measurements.current;
+    const composer = sendComposer.current > 0 ? Math.min(m.composer, sendComposer.current) : m.composer;
     return Math.max(
       0,
       m.content -
         m.viewport +
-        m.composer +
+        composer +
+        thinkingReserve.current +
         keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
     );
   }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
+  const setComposerEmpty = useCallback((empty: boolean) => {
+    composerEmpty.current = empty;
+  }, []);
+  const dropThinkingReserve = useCallback(() => {
+    if (thinkingReserveTimer.current !== null) clearTimeout(thinkingReserveTimer.current);
+    thinkingReserveTimer.current = null;
+    thinkingReserve.current = 0;
+  }, []);
+  // The list says when a thinking row waits to join a send, and how tall the last one was. Once it is
+  // let in, its room stays reserved until the content grows by it, or briefly if it never comes.
+  const setThinkingWaiting = useCallback(
+    (waits: boolean) => {
+      if (waits === thinkingWaits.current) return;
+      thinkingWaits.current = waits;
+      if (thinkingReserveTimer.current !== null) clearTimeout(thinkingReserveTimer.current);
+      thinkingReserveTimer.current = null;
+      if (waits) {
+        thinkingReserve.current = thinkingRoom.current;
+        return;
+      }
+      if (thinkingReserve.current > 0)
+        thinkingReserveTimer.current = setTimeout(dropThinkingReserve, THINKING_RESERVE_MS);
+    },
+    [dropThinkingReserve],
+  );
+  const measureThinking = useCallback((height: number) => {
+    if (height > 0) thinkingRoom.current = height;
+  }, []);
+  useEffect(
+    () => () => {
+      if (thinkingReserveTimer.current !== null) clearTimeout(thinkingReserveTimer.current);
+    },
+    [],
+  );
   const applyMotion = useCallback(
     (request: MotionRequest, epoch: number) => {
       const send = request.owner === "send";
@@ -1074,6 +1123,8 @@ export function useChatMotion(
       const previous = measurements.current.content;
       measurements.current.content = height;
       content.set(height);
+      // The thinking row the send reserved room for is in the content now.
+      if (height > previous && !thinkingWaits.current && thinkingReserve.current > 0) dropThinkingReserve();
       // A drag that ended near the end made the list follow again: the stop is over.
       if (stoppedAtFirst.current && followLatest.current) setStopped(false);
       if (!shown.current || pending.current || arrivalFrame.current !== null) return;
@@ -1113,6 +1164,7 @@ export function useChatMotion(
     },
     [
       content,
+      dropThinkingReserve,
       moveTo,
       endOffset,
       readingStop,
@@ -1140,6 +1192,8 @@ export function useChatMotion(
       const previous = measurements.current.composer;
       measurements.current.composer = height;
       composerHeight.set(height);
+      if (composerEmpty.current) emptyComposer.current = height;
+      if (sendComposer.current > 0 && height <= sendComposer.current + 0.5) sendComposer.current = 0;
       if (previous === height) return;
       const animates = previous > 0 && shown.current && !reducedMotion;
       const step = animates && Math.abs(height - previous) > COMPOSER_STEP;
@@ -1452,9 +1506,13 @@ export function useChatMotion(
       distance: Math.round(distance),
       glide: distance > measurements.current.viewport,
       keyboard: Math.round(keyboardHeight.get()),
+      composer: Math.round(measurements.current.composer),
+      emptyComposer: Math.round(emptyComposer.current),
+      thinkingRoom: Math.round(thinkingRoom.current),
     });
     setFollowing(true);
     interrupted.set(false);
+    sendComposer.current = emptyComposer.current;
     pending.current = { baseline: current.current.lastUserId };
     setThinkingHeld(true);
     setSendSettling(true);
@@ -1465,6 +1523,7 @@ export function useChatMotion(
     sendHoldTimer.current = setTimeout(() => {
       sendHoldTimer.current = null;
       sendHold.set(false);
+      sendComposer.current = 0;
     }, SEND_LIFT_HOLD_MS);
   }, [
     invalidate,
@@ -1493,6 +1552,8 @@ export function useChatMotion(
     if (sendHoldTimer.current !== null) clearTimeout(sendHoldTimer.current);
     sendHoldTimer.current = null;
     sendHold.set(false);
+    sendComposer.current = 0;
+    dropThinkingReserve();
     sendPinned.current = false;
     pending.current = null;
     growth.current = false;
@@ -1501,7 +1562,7 @@ export function useChatMotion(
     if (thinkingJoin.current !== null) clearTimeout(thinkingJoin.current);
     thinkingJoin.current = null;
     releaseThinking();
-  }, [releaseThinking, sendHold]);
+  }, [releaseThinking, sendHold, dropThinkingReserve]);
   const leaveLatest = useCallback(() => {
     setUserScrolled(true);
     setPinnedToLatest(false);
@@ -1938,6 +1999,9 @@ export function useChatMotion(
       onScrollEndDrag,
       beginSend,
       cancelSend,
+      setComposerEmpty,
+      setThinkingWaiting,
+      measureThinking,
       scrollToLatest,
       pinToLatest,
       followArrival,
@@ -1998,6 +2062,9 @@ export function useChatMotion(
       onScrollEndDrag,
       beginSend,
       cancelSend,
+      setComposerEmpty,
+      setThinkingWaiting,
+      measureThinking,
       scrollToLatest,
       pinToLatest,
       followArrival,

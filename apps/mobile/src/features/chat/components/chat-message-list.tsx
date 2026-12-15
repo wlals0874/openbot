@@ -2938,6 +2938,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     shownActivityKeys.current = new Set(visibleActivityKey ? visibleActivityKey.split("\n") : []);
   }, [visibleActivityKey]);
   const activityCount = activityRows.length;
+  // A held row's room is part of where the send's push ends, so the push need not move again when it joins.
+  const thinkingWaits = thinkingHeld && activityCount > visibleActivityRows.length;
+  const setThinkingWaiting = motion.setThinkingWaiting;
+  useLayoutEffect(() => setThinkingWaiting(thinkingWaits), [setThinkingWaiting, thinkingWaits]);
+  const measureThinking = motion.measureThinking;
+  const oneThinkingRow =
+    visibleActivityRows.length === 1 && !visibleActivityRows[0]?.leaving && !visibleActivityRows[0]?.gone;
   useEffect(
     () =>
       diag("chat.activityRows", {
@@ -3418,7 +3425,14 @@ export const ChatMessageList = memo(function ChatMessageList({
   const listFooter = (
     <>
       {/* A folded reply above keeps its row gap, so the rows move up by it to stay where they were. */}
-      <Animated.View style={visibleActivityRows.length ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined}>
+      <Animated.View
+        style={visibleActivityRows.length ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined}
+        onLayout={
+          oneThinkingRow
+            ? ({ nativeEvent }) => measureThinking(nativeEvent.layout.height - CHAT_ROW_GAP * emptyReplyCount)
+            : undefined
+        }
+      >
         <ComposerHold off={visibleActivityRows.some((spec) => spec.leaving || spec.gone)}>
           {visibleActivityRows.map((spec) => (
             <ComposerEmerge

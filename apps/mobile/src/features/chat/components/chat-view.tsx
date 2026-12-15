@@ -1772,6 +1772,7 @@ export function ChatView({
                           contextMeter={contextMeter}
                           promptSuggestion={answersQuestion || selection ? null : promptSuggestion}
                           onPromptSuggestionUsed={onPromptSuggestionUsed}
+                          onEmptyChange={motion.setComposerEmpty}
                         />
                       )}
                     </LayoutAnimationConfig>

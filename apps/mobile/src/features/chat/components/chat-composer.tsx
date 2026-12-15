@@ -183,6 +183,8 @@ export interface ChatComposerProps {
   contextMeter?: ComposerContextMeter;
   promptSuggestion?: string | null;
   onPromptSuggestionUsed?: () => void;
+  // Tells whether the composer holds nothing to send: its height then is the one a send leaves it at.
+  onEmptyChange?: (empty: boolean) => void;
   keepsKeyboardOnSend?: boolean;
 }
 
@@ -260,6 +262,7 @@ export const ChatComposer = memo(function ChatComposer({
   contextMeter,
   promptSuggestion = null,
   onPromptSuggestionUsed,
+  onEmptyChange,
   keepsKeyboardOnSend = false,
 }: ChatComposerProps) {
   const { t, format, sourceText } = useText();
@@ -499,6 +502,8 @@ export const ChatComposer = memo(function ChatComposer({
   }, [anchored, held, reducedMotion]);
   const [shownReply, setShownReply] = useState(replyTarget);
   if (replyTarget && replyTarget !== shownReply) setShownReply(replyTarget);
+  const empty = !displayText && files.length === 0 && !replyTarget;
+  useLayoutEffect(() => onEmptyChange?.(empty), [onEmptyChange, empty]);
   const replyActive = replyTarget !== null;
   const replyActiveValue = useSharedValue(replyActive);
   const replyPresence = useSharedValue(replyActive ? 1 : 0);

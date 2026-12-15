@@ -532,7 +532,7 @@ export function ChatLabScreen() {
                   widthFirst,
                 )}
                 {chip(
-                  quickMorph ? "답 모핑: 200ms (듀엣)" : "답 모핑: 340ms (지금)",
+                  quickMorph ? `답 모핑: ${CHAT_MOTION_DUET.replyMorphMs}ms (듀엣)` : "답 모핑: 340ms (지금)",
                   () => setQuickMorph((on) => !on),
                   quickMorph,
                 )}

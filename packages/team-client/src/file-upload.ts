@@ -125,6 +125,8 @@ export function createRemoteFileSender<E, R>(
           yield* sendFrame(chunk.buffer instanceof ArrayBuffer ? chunk.buffer : new Uint8Array(chunk).buffer);
           onProgress?.(Math.min(offset + CHUNK_BYTES, source.size), source.size);
         }
+        // Each part gives the app's thread back, so a large file does not hold the screen still while it goes.
+        yield* Effect.yieldNow;
       }
       if (transfer.error) return yield* fileTransferError(transfer.error);
       yield* sendFrame(encodeTeamProtocolV2Frame({ version: 2, type: "file-complete", transferId }));

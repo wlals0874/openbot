@@ -30,7 +30,8 @@ import { supportLog, supportLogUrl } from "@/features/support/model/support-log"
 import { InactiveRequestError } from "@/features/workspace/model/pending-approvals";
 import { referencedError } from "@/features/workspace/model/referenced-error";
 import { uploadCancelled } from "@/features/workspace/model/upload-cancels";
-import { readFileBase64Part } from "@/shared/lib/read-file-base64";
+import { diag } from "@/shared/lib/diag-log";
+import { readFileBase64Part, readFileBytes } from "@/shared/lib/read-file-base64";
 import { currentText } from "@/shared/lib/text";
 
 export type RemoteTeamCommandInput =
@@ -119,6 +120,12 @@ export function createTeamFileTransfers(cancelUpload: () => void) {
   };
   return {
     nativeActions: {
+      readUploadBytes: async ({ ref, offset, length }: { ref: string; offset: number; length: number }) => {
+        const started = Date.now();
+        const bytes = await readFileBytes(uploadFile(ref), offset, length);
+        diag("upload.part", { offset, length, ms: Date.now() - started });
+        return bytes;
+      },
       writeDownloadBytes: async ({ ref, bytes, append }: { ref: string; bytes: Uint8Array; append: boolean }) =>
         savedPart(ref).write(bytes, { append }),
       digestDownloadFile: async (ref: string) => savedPart(ref).digest("SHA-256"),
@@ -167,7 +174,12 @@ export function createTeamFileTransfers(cancelUpload: () => void) {
       });
     },
     actions: {
-      digestUploadFile: async (ref: string) => uploadFile(ref).digest("SHA-256"),
+      digestUploadFile: async (ref: string) => {
+        const started = Date.now();
+        const digest = await uploadFile(ref).digest("SHA-256");
+        diag("upload.digest", { ms: Date.now() - started });
+        return digest;
+      },
       readUploadFile: async ({ ref, offset, length }: { ref: string; offset: number; length: number }) =>
         readFileBase64Part(uploadFile(ref), offset, length),
       writeDownloadFile: async ({ ref, base64, append }: { ref: string; base64: string; append: boolean }) => {

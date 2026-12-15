@@ -399,6 +399,7 @@ export interface RemoteTeamPeerActions {
   onSyncEvent?: (hostId: string, event: SyncServerMessage) => Promise<void>;
   digestUploadFile?: (ref: string) => Promise<string>;
   readUploadFile?: (part: { ref: string; offset: number; length: number }) => Promise<string>;
+  readUploadBytes?: (part: { ref: string; offset: number; length: number }) => Promise<Uint8Array>;
   writeDownloadFile?: (part: { ref: string; base64: string; append: boolean }) => Promise<void>;
   writeDownloadBytes?: (part: { ref: string; bytes: Uint8Array; append: boolean }) => Promise<void>;
   digestDownloadFile?: (ref: string) => Promise<string>;
@@ -637,15 +638,19 @@ export function createRemoteTeamPeer(
           if (!digest) throw new Error("This client cannot read device files.");
           return digest(ref);
         }).pipe(Effect.mapError(deviceFileError)),
-      read: (ref, offset, length) =>
-        peerCall(() => {
+      read: (ref, offset, length) => {
+        // A client that hands over the file's bytes skips turning each part into text and back.
+        const readBytes = actions.current.readUploadBytes;
+        if (readBytes) return peerCall(() => readBytes({ ref, offset, length })).pipe(Effect.mapError(deviceFileError));
+        return peerCall(() => {
           const read = actions.current.readUploadFile;
           if (!read) throw new Error("This client cannot read device files.");
           return read({ ref, offset, length });
         }).pipe(
           Effect.flatMap((base64) => peerDecode(() => base64ToBytes(base64))),
           Effect.mapError(deviceFileError),
-        ),
+        );
+      },
     },
   );
   const downloadTarget = (ref: string | undefined) => {

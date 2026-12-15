@@ -106,9 +106,9 @@ import {
 } from "../model/outbox";
 import type { OutboxDraft, OutboxStore } from "../model/outbox-store";
 import { queueReceiptMessages, queueRowsWithHeldEdit } from "../model/queue-edit-draft";
-import { retainConfirmedAttachments } from "../model/upload-chat-attachments";
+import { confirmedAttachmentDimensions, retainConfirmedAttachments } from "../model/upload-chat-attachments";
 import { voiceAccent, voicePalette } from "../model/voice-palette";
-import { rememberImageDimensions } from "./attachment-preview";
+import { knownImageDimensions, rememberImageDimensions } from "./attachment-preview";
 import {
   asksForSecret,
   BrowserLocationCard,
@@ -575,15 +575,16 @@ export function ChatView({
       ),
     [outboxMessages, outboxSnapshot.storing, sendingToQueue, queuedMessageIds, outbox],
   );
-  const messages = useMemo(
-    () =>
-      presentChatMessages(
-        queuedMessageIds.size ? projectedMessages.filter((item) => !queuedMessageIds.has(item.id)) : projectedMessages,
-        pendingMessages,
-        messageAliases,
-      ),
-    [projectedMessages, pendingMessages, messageAliases, queuedMessageIds],
-  );
+  const messages = useMemo(() => {
+    // Before the host's copy of a sent photo draws, so its first frame already has the photo's shape.
+    for (const [id, dimensions] of confirmedAttachmentDimensions(projectedMessages, outboxMessages))
+      if (!knownImageDimensions(id)) rememberImageDimensions(id, dimensions);
+    return presentChatMessages(
+      queuedMessageIds.size ? projectedMessages.filter((item) => !queuedMessageIds.has(item.id)) : projectedMessages,
+      pendingMessages,
+      messageAliases,
+    );
+  }, [projectedMessages, pendingMessages, messageAliases, queuedMessageIds, outboxMessages]);
   const hostCaughtUp =
     ready &&
     showsOnline(server) &&

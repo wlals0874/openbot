@@ -1,6 +1,7 @@
 import { sourceText } from "@openbot/i18n/source";
 import type { RemoteFileUpload } from "@openbot/team-client/remote-peer";
 import type { ChatMessage } from "./chat-messages";
+import type { ImageDimensions } from "./image-dimensions";
 
 const UNEXPLAINED_HOST_REFUSALS = new Set([
   sourceText("error.team.requestFailed"),
@@ -72,4 +73,22 @@ export function retainConfirmedAttachments(
       retain(attachment.id, { name: file.name, mimeType: file.mimeType, base64: file.base64, localUri: file.uri });
   }
   return true;
+}
+
+// A sent photo or video comes back from the host under another id, in the order it was sent. The size
+// the composer read goes with it, so its frame keeps the shape it had while sending instead of growing
+// from an unknown one once the host's copy loads.
+export function confirmedAttachmentDimensions(
+  messages: readonly ChatMessage[],
+  sends: readonly { messageId: string | null; files: readonly { dimensions?: ImageDimensions }[] }[],
+): [string, ImageDimensions][] {
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  return sends.flatMap((send) => {
+    const message = send.messageId === null ? undefined : byId.get(send.messageId);
+    if (message?.kind !== "message") return [];
+    return (message.attachments ?? []).flatMap((attachment, index): [string, ImageDimensions][] => {
+      const dimensions = send.files[index]?.dimensions;
+      return dimensions ? [[attachment.id, dimensions]] : [];
+    });
+  });
 }

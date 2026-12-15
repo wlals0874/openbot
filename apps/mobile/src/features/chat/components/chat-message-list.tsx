@@ -288,8 +288,9 @@ const PREPEND_SETTLE_MS = 1000;
 const rowSizes = rowSizeMemory();
 // The remeasure summary is logged once rows have stopped changing for this long.
 const REMEASURE_REPORT_MS = 600;
-// How long a waiting row outlasts its send while the turn the send starts has not shown yet.
-const SENT_GAP_MS = 600;
+// A waiting row outlasts its send until the turn the send starts shows, or the send fails; this caps
+// the wait for a turn that never comes.
+const SENT_GAP_MAX_MS = 3000;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
 const DRAW_SCREENS = 1;
 const PRELOAD_ROWS = 16;
@@ -2896,13 +2897,18 @@ export const ChatMessageList = memo(function ChatMessageList({
     setWasSending(sending);
     setSentGap(!sending);
   }
+  const tailUser = messages[tailUserIndex];
+  const sendFailed = tailUser?.kind === "message" && tailUser.status === "failed";
+  const turnShown = Boolean(activity || activeTurnId) || tailUserIndex < messages.length - 1 || sendFailed;
+  useEffect(() => {
+    if (sentGap && turnShown) setSentGap(false);
+  }, [sentGap, turnShown]);
   useEffect(() => {
     if (!sentGap) return;
-    const timer = setTimeout(() => setSentGap(false), SENT_GAP_MS);
+    const timer = setTimeout(() => setSentGap(false), SENT_GAP_MAX_MS);
     return () => clearTimeout(timer);
   }, [sentGap]);
-  const tailUser = messages[tailUserIndex];
-  const sendTaken = sentGap && !(tailUser?.kind === "message" && tailUser.status === "failed");
+  const sendTaken = sentGap && !sendFailed;
   const activitySpec = (activity?: MobileAgentActivity): ChatActivitySpec | null => {
     const latestThinking = messages.findLast(
       (message) => message.kind === "thinking" && message.turnId === (activity?.turnId ?? activeTurnId),

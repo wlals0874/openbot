@@ -2029,6 +2029,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     !appActive || !isFocused,
     watchesArrivals,
     motion.sendSettling || sending,
+    catchingUp || !online,
   );
   const replyHaptics = useReplyHaptics(watchesArrivals);
   const timeOffset = useSharedValue(0);
@@ -3035,6 +3036,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     [onScrollEndDrag, motion.endMomentum],
   );
   const followArrival = motion.followArrival;
+  const scrollToLatest = motion.scrollToLatest;
   const retryArrival = motion.retryArrival;
   const guardReading = motion.guardReading;
   const firstRowId = useLatest(listRows[0]?.id);
@@ -3154,7 +3156,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     // A reply that grows in place adds no row, so the list is also told where this run of replies
     // starts: it stops there once the run is taller than the room.
     const guard: string[] = [];
-    if (watchesArrivals && !followsEnd) {
+    if (watchesArrivals && !followsEnd && !resuming) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
       const batchStart = batchStartId.current ? rows.findIndex((row) => row.id === batchStartId.current) : -1;
@@ -3187,9 +3189,23 @@ export const ChatMessageList = memo(function ChatMessageList({
       newLine: newLine !== null,
       shownBefore: arrived.length > 0 && runStart >= 0 && runStart <= previousIndex,
       candidates: readFrom.length,
+      resuming,
     });
-    followArrival(firstNew.id, readFrom);
-  }, [rows, watchesArrivals, historyVisible, followsEnd, followArrival, retryArrival, guardReading, unreadLineRowId]);
+    // Replies caught up on return take the list to the very end, even when it was read from higher up.
+    if (resuming) scrollToLatest();
+    else followArrival(firstNew.id, readFrom);
+  }, [
+    rows,
+    watchesArrivals,
+    historyVisible,
+    followsEnd,
+    followArrival,
+    scrollToLatest,
+    retryArrival,
+    guardReading,
+    unreadLineRowId,
+    resuming,
+  ]);
   const list = useMemo(
     () => (
       <KeyboardAwareLegendList

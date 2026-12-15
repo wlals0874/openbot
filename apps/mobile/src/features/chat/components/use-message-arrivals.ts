@@ -141,16 +141,26 @@ export function useArrivalEntrance(id: string, arriving: boolean) {
 
 // Commit the previous list once with the arrival observer enabled. Releasing in the next
 // frame makes a resume append visible to the observer even if sync and activation coincide.
+// While the app reconnects or catches up after a long time away (`waiting`), the list holds for up
+// to 6s from the return, so the replies come in at once and rise instead of appearing unanimated.
+const AWAY_HOLD_MS = 1500;
+const CATCH_UP_HOLD_MS = 6000;
+
 export function useMessagesHeldWhileAway(
   key: string,
   messages: ChatMessage[],
   away: boolean,
   watching: boolean,
   sending: boolean,
+  waiting = false,
 ) {
   const previous = useRef<{ key: string; rows: ChatMessage[] } | null>(null);
   const [expired, setExpired] = useState(false);
   const [armed, setArmed] = useState(false);
+  const back = useRef(Date.now());
+  useEffect(() => {
+    if (!away) back.current = Date.now();
+  }, [away]);
   const kept = previous.current?.key === key ? previous.current.rows : null;
   const holding = !!kept && !sending && (away || (!expired && (!watching || armed)));
   useEffect(() => {
@@ -164,9 +174,10 @@ export function useMessagesHeldWhileAway(
       const frame = requestAnimationFrame(() => setArmed(false));
       return () => cancelAnimationFrame(frame);
     }
-    const timer = setTimeout(() => setExpired(true), 1500);
+    const limit = waiting ? CATCH_UP_HOLD_MS : AWAY_HOLD_MS;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, limit - (Date.now() - back.current)));
     return () => clearTimeout(timer);
-  }, [away, armed, watching]);
+  }, [away, armed, watching, waiting]);
   return holding ? kept : messages;
 }
 

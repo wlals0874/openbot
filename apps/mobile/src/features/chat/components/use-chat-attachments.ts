@@ -165,14 +165,19 @@ export function useChatAttachments(
       );
     }
   }
-  function prepare(input: RemoteFileUpload & { uri?: string }): ChatAttachment {
+  function prepare(input: PickedFile): ChatAttachment {
     assertSupported(input.name);
     if (!input.name.trim() || input.name.length > INPUT_LIMITS.attachmentName)
       throw new Error(t("mobile.chat.attachment.nameTooLong"));
     if (input.file) {
       if (input.file.size > TEAM_PROTOCOL_V2_MAX_FILE_BYTES)
         throw tooLarge(input.name, TEAM_PROTOCOL_V2_MAX_FILE_BYTES);
-      diag("media.prepare", { kind: input.mimeType.split("/")[0], bytes: input.file.size, dims: null, large: true });
+      diag("media.prepare", {
+        kind: input.mimeType.split("/")[0],
+        bytes: input.file.size,
+        dims: input.dimensions ?? null,
+        byFile: true,
+      });
       return { ...input, size: input.file.size, id: `mobile-draft-attachment-${++sequence.current}` };
     }
     if (!isPaddedBase64(input.base64)) throw new Error(t("mobile.chat.attachment.damaged"));
@@ -180,7 +185,7 @@ export function useChatAttachments(
       Math.floor((input.base64.length * 3) / 4) -
       (input.base64.endsWith("==") ? 2 : input.base64.endsWith("=") ? 1 : 0);
     if (size > MOBILE_ATTACHMENT_BYTES) throw tooLarge(input.name, MOBILE_ATTACHMENT_BYTES);
-    const dimensions = input.mimeType.startsWith("image/") ? imageDimensions(input.base64) : null;
+    const dimensions = input.mimeType.startsWith("image/") ? imageDimensions(input.base64) : (input.dimensions ?? null);
     diag("media.prepare", { kind: input.mimeType.split("/")[0], bytes: size, dims: dimensions ?? null });
     return {
       ...input,
@@ -197,7 +202,7 @@ export function useChatAttachments(
       size_bucket: attachmentSizeBucket(size),
     });
   }
-  async function add(input: RemoteFileUpload & { uri?: string }) {
+  async function add(input: PickedFile) {
     if (itemsRef.current.length >= INPUT_LIMITS.attachments) throw new Error(limitMessage());
     const item = prepare(input);
     const saved = persistItems([...itemsRef.current, item]);
@@ -220,9 +225,10 @@ export function useChatAttachments(
     });
     return { name: safeName, mimeType, base64, uri };
   }
-  async function addFile(uri: string, name: string) {
+  async function addFile(uri: string, name: string, dimensions?: ImageDimensions) {
     if (itemsRef.current.length >= INPUT_LIMITS.attachments) throw new Error(limitMessage());
-    return await add(await readFile(uri, name));
+    const file = await readFile(uri, name);
+    return await add(dimensions ? { ...file, dimensions } : file);
   }
   async function addPhotoFile(uri: string, name: string) {
     if (itemsRef.current.length >= INPUT_LIMITS.attachments) throw new Error(limitMessage());
@@ -357,7 +363,15 @@ export function useChatAttachments(
     else
       for (const asset of result.assets) {
         diag("media.pick", { type: asset.type, w: asset.width, h: asset.height, ms: asset.duration ?? null });
-        await (asset.type === "video" ? addFile : addPhotoFile)(asset.uri, photoName(asset));
+        // The picker knows a video's size, which nothing else reads before its first frame decodes. It
+        // goes with the file, so the sent video is drawn at its shape from the start.
+        if (asset.type === "video")
+          await addFile(
+            asset.uri,
+            photoName(asset),
+            asset.width > 0 && asset.height > 0 ? { width: asset.width, height: asset.height } : undefined,
+          );
+        else await addPhotoFile(asset.uri, photoName(asset));
       }
   }
   function pasteText(text: string, onText: (text: string) => void) {
@@ -504,3 +518,5 @@ export function useChatAttachments(
 }
 
 export type ChatAttachments = ReturnType<typeof useChatAttachments>;
+
+type PickedFile = RemoteFileUpload & { uri?: string; dimensions?: ImageDimensions };

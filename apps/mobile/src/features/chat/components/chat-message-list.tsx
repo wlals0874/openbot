@@ -235,6 +235,8 @@ const ROW_STYLE = { paddingBottom: CHAT_ROW_GAP };
 const LIST_PADDING = 16;
 
 const USER_BUBBLE_WIDTH = 0.92;
+// How long a memory line that comes with the end of a reply waits before it rises.
+const MEMORY_LINE_DELAY_MS = 240;
 const AGENT_CHART_WIDTH = 0.92;
 const ACTIVITY_LINE_CHARACTERS = 400;
 
@@ -842,6 +844,10 @@ const MessageRow = memo(function MessageRow({
   // composer, without a bloom, pill or pop.
   const resuming = useContext(ResumeArrivalContext);
   const [caughtUp] = useState(() => resuming && entrance);
+  // A memory line that arrives live rises from the composer like a reply, instead of appearing in
+  // place. It waits a beat, so with the end of a reply it comes up after the reply's last change
+  // rather than in the same frame.
+  const [memoryRises] = useState(() => message.kind === "memory-changes" && entrance && !reducedMotion);
   const pillRef = useRef<ReplyPill | null | undefined>(undefined);
   if (pillRef.current === undefined && rises)
     pillRef.current =
@@ -1315,7 +1321,14 @@ const MessageRow = memo(function MessageRow({
         ) : null}
       </Animated.View>
     );
-  if (message.kind !== "message") return rendered;
+  if (message.kind !== "message")
+    return memoryRises ? (
+      <ComposerEmerge rise delay={Math.max(delay, MEMORY_LINE_DELAY_MS)}>
+        {rendered}
+      </ComposerEmerge>
+    ) : (
+      rendered
+    );
   const shown = rises ? (
     <ComposerEmerge
       rise

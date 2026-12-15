@@ -25,6 +25,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { diag } from "@/shared/lib/diag-log";
 import { useFontScale } from "@/shared/lib/font-scale";
 import { CHAT_SPRING, REDUCED_FADE_MS, STATUS_PILL } from "../model/chat-motion-tokens";
 import {
@@ -49,6 +50,12 @@ import { placeInList } from "./list-frame";
 
 // Give up on a bubble or a pill that can't be placed after this many frames.
 const MEASURE_FRAMES = 4;
+
+// Where the pill stood from the bubble's corner when the reply took over, and whether it grew from it.
+// A pill measured before something above moved shows here as an offset.
+function logMorphFrom(left: number, top: number, grown: boolean) {
+  diag("chat.morphFrom", { left, top, grown });
+}
 // The bubble's top padding and one line of its text, at the default type size: the room its first
 // line needs.
 const FIRST_LINE_PADDING = 12;
@@ -150,6 +157,13 @@ export function useReplyMorph(
         ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
         : null;
       if (from && grown) start.set({ ...grown, pillWidth: from.width });
+      if (from && placed && bubble)
+        scheduleOnRN(
+          logMorphFrom,
+          Math.round(from.x - bubble.pageX),
+          Math.round(from.y - placed.contentY),
+          grown !== null,
+        );
       if (bubble && bubble.width > 0 && bubble.height > 0) {
         box.set({ width: bubble.width, height: bubble.height });
         shownWidth.set(bubble.width);

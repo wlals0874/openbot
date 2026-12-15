@@ -24,6 +24,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { CHAT_CURVE, curveAt } from "../model/chat-motion-curves";
 import {
@@ -55,6 +56,13 @@ export function useEmergeFill(): SharedValue<number> | null {
 export function emergeFillOpacity(clock: number): number {
   "worklet";
   return Math.min(1, Math.max(0, clock + 1000 / 60) / SEND_FILL_MS);
+}
+
+// A row that starts this far above the composer's edge joined above the end of the list.
+const RISE_REACH = REPLY_RISE_FROM + 160;
+
+function logRiseInPlace(from: number) {
+  diag("chat.riseInPlace", { from });
 }
 
 // Give up on hiding a row that can't be measured after this many frames.
@@ -146,7 +154,13 @@ export function ComposerEmerge({
       placed.set(true);
       if (rising) {
         squashFrom.set(1 - (1 - CHAT_SCALE.sendSoftFrom) * Math.min(1, ONE_LINE / anchor.height));
-        lift.set(bloom ? 0 : Math.max(0, card.pageY + REPLY_RISE_FROM - top));
+        const from = card.pageY + REPLY_RISE_FROM - top;
+        // A row that joins above others, such as a steered message or a reply ahead of a later send,
+        // is already on screen: it fills in where it stands instead of crossing the list from the
+        // composer.
+        const above = from > RISE_REACH;
+        lift.set(bloom || above ? 0 : Math.max(0, from));
+        if (above) scheduleOnRN(logRiseInPlace, Math.round(from));
         if (elapsed.get() >= 0) lift.set(pop ? withTiming(0, POP_RISE) : withChatSpring(0, CHAT_SPRING.push));
       }
     } else {

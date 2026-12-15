@@ -201,7 +201,7 @@ describe("the words a sent ghost shows", () => {
     ["wrapped and typed breaks in a bubble of the same size", MIXED_SAME_SIZE],
     ["wrapped and typed breaks the bubble wraps again", MIXED_REWRAPPED],
     ["eight wrapped lines, scrolled in the composer", EIGHT_WRAPPED],
-  ] as const)("replaces %s in one frame, late in the flight", (_name, send) => {
+  ] as const)("replaces %s in one frame, as soon as the bubble's are ready", (_name, send) => {
     const flown = fly(send);
     expect(flown.frames.at(-1)?.words.wrap).toBe(WRAP_DIFFERS);
     expectOneCopy(flown, false);
@@ -209,6 +209,7 @@ describe("the words a sent ghost shows", () => {
     expect(swaps).toHaveLength(1);
     expect(swaps[0]?.p).toBeGreaterThanOrEqual(SEND_SWAP_PROGRESS);
     expect(Math.abs(swaps[0]?.widthLeft ?? Number.NaN)).toBeLessThanOrEqual(SEND_SWAP_WIDTH);
+    expect(swaps[0]?.p).toBeLessThan(0.5);
     expect(swaps[0]?.landed).toBe(false);
     expectBaselines(flown, send);
   });
@@ -260,11 +261,9 @@ describe("the words a sent ghost shows", () => {
   });
 
   it.each([
-    [0.79, 0, false],
-    [0.8, 2, true],
-    [0.8, -2, true],
-    [0.8, 2.1, false],
-    [0.99, 2.1, false],
+    [0, 200, true],
+    [0.1, -40, true],
+    [0.8, 2.1, true],
     [1, 0, true],
   ] as const)("at progress %f with %fpt of width left, swapped is %s", (progress, widthLeft, swapped) => {
     const composer = composerWrap(MIXED_REWRAPPED.lines);
@@ -299,7 +298,8 @@ describe("the words a sent ghost shows", () => {
     expect(differs.wrap).toBe(WRAP_DIFFERS);
     const again = sendWordsStep(differs, composer, { ...frame, row: THREE_TYPED.row });
     expect(again.wrap).toBe(WRAP_DIFFERS);
-    expect([composerWordsOpacity(again), bubbleWordsOpacity(again)]).toEqual([1, 0]);
+    // The row is measured and ready, so the bubble's own lines show from here.
+    expect([composerWordsOpacity(again), bubbleWordsOpacity(again)]).toEqual([0, 1]);
   });
 
   it("ends a crossfade at once when the row turns out to differ", () => {

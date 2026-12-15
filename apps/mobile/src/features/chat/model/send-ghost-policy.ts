@@ -10,11 +10,11 @@ export const LANDED_PROGRESS = 0.999;
 // The bubble holds the composer's lines when its row is as tall and as wide as they are, this closely.
 const SAME_WRAP_SLACK = 2;
 // Lines the bubble may break elsewhere replace the composer's once, this far into the flight and with
-// the ghost this close to the bubble's width: the new breaks show in a frame that has stopped changing
-// shape. First values, to be tuned on a device. At 0 and Infinity the bubble's lines show as soon as they
-// are ready, as they did before.
-export const SEND_SWAP_PROGRESS = 0.8;
-export const SEND_SWAP_WIDTH = 2;
+// the ghost this close to the bubble's width. At 0 and Infinity, as now, the bubble's lines show as soon
+// as they are ready: the ghost takes the bubble's own shape as it leaves and flies in it, so its landing
+// is the last thing that moves. Late in the flight (0.8 and 2) the new breaks showed just before landing.
+export const SEND_SWAP_PROGRESS = 0;
+export const SEND_SWAP_WIDTH = Number.POSITIVE_INFINITY;
 export const WRAP_UNKNOWN = 0;
 export const WRAP_SAME = 1;
 export const WRAP_DIFFERS = 2;

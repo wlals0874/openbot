@@ -851,23 +851,39 @@ export function useChatMotion(
     if (changed && requiredInputId && followLatest.current && shown.current && !pending.current)
       moveTo({ owner: "latest", push: true });
   }, [requiredInputId, moveTo]);
+  // A keyboard that shows at once as a picker closes, or a composer that grows by the picked file then,
+  // moves nothing on its own, and the scroll view does not always take the change either. A list that
+  // follows the end goes there once things rest, if it is not there already.
+  const catchUpToEnd = useCallback(
+    (reason: string) => {
+      if (!shown.current || pending.current || !followLatest.current) return;
+      if (moving.get() || dragging.get() || momentum.get() || interrupted.get()) return;
+      const end = endOffset();
+      const offset = scrollOffset.get();
+      if (Math.abs(end - offset) < 1) return;
+      diag("chat.catchUp", { reason, offset: Math.round(offset), end: Math.round(end) });
+      moveTo({ owner: "resize", push: false });
+    },
+    [moving, dragging, momentum, interrupted, endOffset, scrollOffset, moveTo],
+  );
   const catchUpAfterKeyboard = useCallback(
-    (epoch: number, held: MotionRequest | null) => {
+    (epoch: number, held: MotionRequest | null, rode: boolean) => {
       if (queue.generation() !== epoch || !shown.current || pending.current) return;
+      if (!held && !rode) return catchUpToEnd("keyboard");
       if (held?.owner === "anchor" || followLatest.current) moveTo(held ?? { owner: "resize", push: false });
     },
-    [queue, moveTo],
+    [queue, moveTo, catchUpToEnd],
   );
   const finishKeyboard = useCallback(() => {
     "worklet";
     const rode = keyboardRide.get();
     keyboardRide.set(false);
-    if (!keyboardMoving.get()) return;
+    // A keyboard that shows at once started nothing here, so only its end is seen.
+    const held = keyboardMoving.get() ? heldByKeyboard.get() : null;
     keyboardMoving.set(false);
-    const held = heldByKeyboard.get();
     heldByKeyboard.set(null);
-    if ((!held && !rode) || interrupted.get() || dragging.get() || momentum.get()) return;
-    scheduleOnRN(catchUpAfterKeyboard, revision.get(), held);
+    if (interrupted.get() || dragging.get() || momentum.get()) return;
+    scheduleOnRN(catchUpAfterKeyboard, revision.get(), held, rode);
   }, [keyboardRide, keyboardMoving, heldByKeyboard, interrupted, dragging, momentum, catchUpAfterKeyboard, revision]);
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidHide", () => {
@@ -1184,6 +1200,7 @@ export function useChatMotion(
       composerSettle.current = setTimeout(() => {
         composerSettle.current = null;
         composerResizing.set(false);
+        catchUpToEnd("composer");
       }, COMPOSER_SETTLE_MS);
       // With the scroll view's correction frozen, a running push, or a list resting after a send, takes
       // the new height into its own curve: one move, not a jump and a push.
@@ -1200,6 +1217,7 @@ export function useChatMotion(
       moving,
       liftFrozen,
       moveTo,
+      catchUpToEnd,
     ],
   );
   useLayoutEffect(() => {

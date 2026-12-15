@@ -1,4 +1,3 @@
-import { MOBILE_ATTACHMENT_BYTES } from "@openbot/team-client/remote-peer";
 import { stoppedBeforeSend } from "@/features/workspace/model/connection-waits";
 import type { ChatAttachment } from "../components/use-chat-attachments";
 import {
@@ -10,6 +9,7 @@ import {
   outboxTargetKey,
   type PersistedOutbox,
 } from "./outbox";
+import { sendsByFile } from "./send-by-file";
 import { ChatUploadCancelledError } from "./upload-chat-attachments";
 
 export interface OutboxStorage {
@@ -385,8 +385,7 @@ export class OutboxStore {
           size: file.size,
           ...(file.dimensions ? { dimensions: file.dimensions } : {}),
         };
-        if (file.size <= MOBILE_ATTACHMENT_BYTES)
-          return { ...item, base64: await storage.readFile(message.clientMessageId, file) };
+        if (!sendsByFile(file)) return { ...item, base64: await storage.readFile(message.clientMessageId, file) };
         const uri = storage.fileUri(message.clientMessageId, file);
         return { ...item, base64: "", uri, file: { ref: uri, size: file.size } };
       }),

@@ -26,6 +26,7 @@ import { useText } from "@/shared/lib/text";
 import { cropPage, liveDocumentScanAvailable, type ScannedPage, scanDocument } from "../model/document-scanner";
 import { type ImageDimensions, imageDimensions } from "../model/image-dimensions";
 import { fileLimitText } from "../model/large-files";
+import { sendsByFile } from "../model/send-by-file";
 import { smallerPhoto } from "../model/smaller-photo";
 
 export interface ChatAttachmentAnchor {
@@ -219,7 +220,7 @@ export function useChatAttachments(
     if (size > TEAM_PROTOCOL_V2_MAX_FILE_BYTES) throw tooLarge(safeName, TEAM_PROTOCOL_V2_MAX_FILE_BYTES);
     assertSupported(safeName);
     const mimeType = attachmentMimeTypeForName(safeName);
-    if (size > MOBILE_ATTACHMENT_BYTES) return { name: safeName, mimeType, base64: "", uri, file: { ref: uri, size } };
+    if (sendsByFile({ mimeType, size })) return { name: safeName, mimeType, base64: "", uri, file: { ref: uri, size } };
     const base64 = await readFileBase64(file).catch(() => {
       throw unavailable();
     });

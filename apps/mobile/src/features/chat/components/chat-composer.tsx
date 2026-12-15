@@ -115,6 +115,9 @@ const FIELD_VERTICAL_PADDING = COMPOSER_FIELD_VERTICAL_PADDING;
 const FIELD_TEXT_DROP = 5 / 3;
 const ATTACHMENT_BLOCK_HEIGHT = 120;
 const SHAPE_DURATION = 120;
+// The text goes on two rows this short of the buttons. The copy that measures it is a layout late, so
+// without the room the keystroke that reaches them draws under them for one frame first.
+const STACK_ROOM = 24;
 const CONTROL_SIZE = 40;
 const TOOLBAR_PADDING = 8;
 const CONTROL_GAP = 4;
@@ -185,6 +188,8 @@ export interface ChatComposerProps {
   onPromptSuggestionUsed?: () => void;
   // Tells whether the composer holds nothing to send: its height then is the one a send leaves it at.
   onEmptyChange?: (empty: boolean) => void;
+  // Tells how much the composer is about to grow and over how long, before it lays out the new height.
+  onGrow?: (by: number, duration: number) => void;
   keepsKeyboardOnSend?: boolean;
 }
 
@@ -263,6 +268,7 @@ export const ChatComposer = memo(function ChatComposer({
   promptSuggestion = null,
   onPromptSuggestionUsed,
   onEmptyChange,
+  onGrow,
   keepsKeyboardOnSend = false,
 }: ChatComposerProps) {
   const { t, format, sourceText } = useText();
@@ -433,7 +439,7 @@ export const ChatComposer = memo(function ChatComposer({
   // The hidden copy measures the text a layout late. An empty field is one line, so after a send the
   // composer starts shrinking in the same commit that clears it instead of frames later.
   const wrap = displayText ? measuredWrap : ONE_LINE_WRAP;
-  const stacked = dictating || wrap.lines > 1 || wrap.width > rowTextWidth;
+  const stacked = dictating || wrap.lines > 1 || wrap.width > rowTextWidth - STACK_ROOM * fontScale;
   const fieldHeight = Math.max(
     TOOLBAR_HEIGHT,
     Math.min(MAX_INPUT_LINES, wrap.lines) * lineHeight + FIELD_VERTICAL_PADDING,
@@ -602,6 +608,14 @@ export const ChatComposer = memo(function ChatComposer({
           }),
     );
   }, [fieldHeight, fieldHeightValue, shapeDuration, reducedMotion]);
+  // The list makes room for a growing composer from the same frame, on the composer's own curve.
+  const shapeHeight = fieldHeight + (stacked ? TOOLBAR_HEIGHT : 0);
+  const lastShapeHeight = useRef(shapeHeight);
+  useEffect(() => {
+    const by = shapeHeight - lastShapeHeight.current;
+    lastShapeHeight.current = shapeHeight;
+    if (by > 0 && hasDraft && !voiceOpen) onGrow?.(by, shapeDuration);
+  }, [shapeHeight, hasDraft, voiceOpen, onGrow, shapeDuration]);
   const fieldBoxStyle = useAnimatedStyle(() => {
     const voiced = morph.get();
     const height = interpolate(expansion.get(), [0, 1], [restHeight, fieldHeightValue.get()]);

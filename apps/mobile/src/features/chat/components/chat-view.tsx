@@ -1785,6 +1785,7 @@ export function ChatView({
                           promptSuggestion={answersQuestion || selection ? null : promptSuggestion}
                           onPromptSuggestionUsed={onPromptSuggestionUsed}
                           onEmptyChange={motion.setComposerEmpty}
+                          onGrow={motion.growComposer}
                         />
                       )}
                     </LayoutAnimationConfig>

@@ -108,6 +108,8 @@ const SEND_LIFT_HOLD_MS = 1200;
 const COMPOSER_STEP = 12;
 // The composer counts as resizing until it has kept its height this long.
 const COMPOSER_SETTLE_MS = 300;
+// The composer's shape curve (chat-composer), which a growth it tells ahead of time runs on.
+const COMPOSER_GROW_EASING = Easing.bezier(0.23, 1, 0.32, 1);
 // A window of older rows has no latest rows below it, so going to the latest swaps the whole list.
 // The old rows slide up this far as they fade, and the latest rise from as far below on the push
 // curve, so the swap reads as moving down the conversation instead of a cut.
@@ -1153,8 +1155,45 @@ export function useChatMotion(
     ],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // A growth the composer told before its layout: the room under the list heads for its height already,
+  // so the layouts on the way there move nothing more.
+  const composerGrowth = useRef<number | null>(null);
+  const growthCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const growComposer = useCallback(
+    (by: number, duration: number) => {
+      const from = composerGrowth.current ?? measurements.current.composer;
+      if (by <= 0 || from <= 0 || !shown.current || reducedMotion) return;
+      const target = from + by;
+      composerGrowth.current = target;
+      // A told growth that never lays out gives its room back.
+      if (growthCheck.current !== null) clearTimeout(growthCheck.current);
+      growthCheck.current = setTimeout(() => {
+        growthCheck.current = null;
+        if (composerGrowth.current !== target) return;
+        composerGrowth.current = null;
+        const rest = measurements.current.composer;
+        if (Math.abs(rest - target) <= 0.5) return;
+        scheduleOnUI(() => {
+          "worklet";
+          insetHeight.set(withChatSpring(rest, CHAT_SPRING.follow, reducedMotion));
+        });
+      }, duration + COMPOSER_SETTLE_MS);
+      scheduleOnUI(() => {
+        "worklet";
+        insetPushing.set(false);
+        insetMoving.set(true);
+        insetHeight.set(
+          withTiming(target, { duration, easing: COMPOSER_GROW_EASING }, (finished) => {
+            if (finished) insetMoving.set(false);
+          }),
+        );
+      });
+    },
+    [insetHeight, insetMoving, insetPushing, reducedMotion],
+  );
   useEffect(
     () => () => {
+      if (growthCheck.current !== null) clearTimeout(growthCheck.current);
       if (composerSettle.current !== null) clearTimeout(composerSettle.current);
     },
     [],
@@ -1170,35 +1209,49 @@ export function useChatMotion(
       if (previous === height) return;
       const animates = previous > 0 && shown.current && !reducedMotion;
       const step = animates && Math.abs(height - previous) > COMPOSER_STEP;
-      scheduleOnUI(() => {
-        "worklet";
-        if (!animates) {
-          cancelAnimation(insetHeight);
-          insetMoving.set(false);
-          insetPushing.set(false);
-          insetHeight.set(height);
-          return;
-        }
-        // The composer's own resize reaches here as a layout every few frames, a few points at a time.
-        // Those small steps glide on the short curve, so the list's end moves with the composer's
-        // edge instead of in steps. A running push keeps its curve and only takes the new target.
-        const spring = step || insetPushing.get() ? CHAT_SPRING.push : CHAT_SPRING.follow;
-        insetPushing.set(spring === CHAT_SPRING.push);
-        insetMoving.set(true);
-        insetHeight.set(
-          withChatSpring(height, spring, reducedMotion, (finished) => {
-            if (!finished) return;
+      const told = composerGrowth.current;
+      // On its way to a told height, the room under the list is already moving there.
+      const riding = told !== null && animates && height > previous && height <= told + 0.5;
+      if (told !== null && (!riding || Math.abs(height - told) <= 0.5)) composerGrowth.current = null;
+      if (!riding)
+        scheduleOnUI(() => {
+          "worklet";
+          if (!animates) {
+            cancelAnimation(insetHeight);
             insetMoving.set(false);
             insetPushing.set(false);
-          }),
-        );
-      });
+            insetHeight.set(height);
+            return;
+          }
+          // The composer's own resize reaches here as a layout every few frames, a few points at a time.
+          // Those small steps glide on the short curve, so the list's end moves with the composer's
+          // edge instead of in steps. A running push keeps its curve and only takes the new target.
+          const spring = step || insetPushing.get() ? CHAT_SPRING.push : CHAT_SPRING.follow;
+          insetPushing.set(spring === CHAT_SPRING.push);
+          insetMoving.set(true);
+          insetHeight.set(
+            withChatSpring(height, spring, reducedMotion, (finished) => {
+              if (!finished) return;
+              insetMoving.set(false);
+              insetPushing.set(false);
+            }),
+          );
+        });
       if (previous === 0) return;
       // While the latest button would read a composer still growing or shrinking, it waits.
       composerResizing.set(true);
       if (composerSettle.current !== null) clearTimeout(composerSettle.current);
       composerSettle.current = setTimeout(() => {
         composerSettle.current = null;
+        // A composer that stopped short of a told height gives the rest of the room back.
+        if (composerGrowth.current !== null) {
+          composerGrowth.current = null;
+          const rest = measurements.current.composer;
+          scheduleOnUI(() => {
+            "worklet";
+            insetHeight.set(withChatSpring(rest, CHAT_SPRING.follow, reducedMotion));
+          });
+        }
         composerResizing.set(false);
         catchUpToEnd("composer");
       }, COMPOSER_SETTLE_MS);
@@ -1968,6 +2021,7 @@ export function useChatMotion(
       onViewportLayout,
       onContentSizeChange,
       onComposerLayout,
+      growComposer,
       onScrollBeginDrag,
       onScrollEndDrag,
       beginSend,
@@ -2029,6 +2083,7 @@ export function useChatMotion(
       onViewportLayout,
       onContentSizeChange,
       onComposerLayout,
+      growComposer,
       onScrollBeginDrag,
       onScrollEndDrag,
       beginSend,

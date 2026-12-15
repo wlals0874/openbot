@@ -110,6 +110,9 @@ const FIELD_INSET = 16;
 const BAR_INSET = 16;
 const TOOLBAR_HEIGHT = COMPOSER_TOOLBAR_HEIGHT;
 const FIELD_VERTICAL_PADDING = COMPOSER_FIELD_VERTICAL_PADDING;
+// The field draws its lines this much lower than a text of the same line height does. Measured on a
+// device (5px at 3x), so the ghost of a send starts right on them.
+const FIELD_TEXT_DROP = 5 / 3;
 const ATTACHMENT_BLOCK_HEIGHT = 120;
 const SHAPE_DURATION = 120;
 const CONTROL_SIZE = 40;
@@ -801,7 +804,7 @@ export const ChatComposer = memo(function ChatComposer({
       visibleLines: Math.min(MAX_INPUT_LINES, wrap.lines),
       textWidth: wrap.width,
       lineHeight,
-      textTop: FIELD_VERTICAL_PADDING / 2,
+      textTop: FIELD_VERTICAL_PADDING / 2 + FIELD_TEXT_DROP,
       color: foreground ?? "black",
     });
     const accepted = onSend(text);

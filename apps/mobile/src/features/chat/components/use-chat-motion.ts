@@ -1732,15 +1732,23 @@ export function useChatMotion(
   // readFromIds are where reading may start, in order: the row with the New line when it is in the
   // batch, then the first bubble of replies that keep coming one after another. When the rows from
   // there are taller than the room, that row reaches the top and the list stops. Without one the
-  // list follows the end.
+  // list follows the end. Replies caught up on return (`catchUp`) are followed from wherever the
+  // list was left, so they land at the end or, when taller than the room, at their first bubble.
   const followArrival = useCallback(
-    (firstNewId: string, readFromIds: readonly string[]) => {
+    (firstNewId: string, readFromIds: readonly string[], catchUp = false) => {
       if (arrivalFrame.current !== null) return;
+      if (catchUp) {
+        momentum.set(false);
+        resumeTouch();
+        arrivalRetry.drop();
+        setStopped(false);
+        setFollowing(true);
+      }
       const epoch = queue.generation();
       // An arrival still held for its one more look is taken over by this one. The list followed
       // the end when it came and hasn't been moved since, and one pass places the list for both.
       const held = arrivalRetry.take(roomSerial.current, epoch, followLatest.current);
-      const following = held !== null || atLatestNow.current || growth.current || sendPinned.current;
+      const following = catchUp || held !== null || atLatestNow.current || growth.current || sendPinned.current;
       if (!shown.current || pending.current || !followLatest.current || !following) return;
       const pass: HeldArrival = {
         room: roomSerial.current,
@@ -1838,6 +1846,9 @@ export function useChatMotion(
       queue,
       arrivalRetry,
       setStopped,
+      setFollowing,
+      momentum,
+      resumeTouch,
       header,
       moveTo,
       arrivalRoom,

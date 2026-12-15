@@ -3036,7 +3036,6 @@ export const ChatMessageList = memo(function ChatMessageList({
     [onScrollEndDrag, motion.endMomentum],
   );
   const followArrival = motion.followArrival;
-  const scrollToLatest = motion.scrollToLatest;
   const retryArrival = motion.retryArrival;
   const guardReading = motion.guardReading;
   const firstRowId = useLatest(listRows[0]?.id);
@@ -3156,7 +3155,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     // A reply that grows in place adds no row, so the list is also told where this run of replies
     // starts: it stops there once the run is taller than the room.
     const guard: string[] = [];
-    if (watchesArrivals && !followsEnd && !resuming) {
+    if (watchesArrivals && !followsEnd) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
       const batchStart = batchStartId.current ? rows.findIndex((row) => row.id === batchStartId.current) : -1;
@@ -3191,16 +3190,15 @@ export const ChatMessageList = memo(function ChatMessageList({
       candidates: readFrom.length,
       resuming,
     });
-    // Replies caught up on return take the list to the very end, even when it was read from higher up.
-    if (resuming) scrollToLatest();
-    else followArrival(firstNew.id, readFrom);
+    // Replies caught up on return are followed even when the list was read from higher up: to the
+    // end, or to the first bubble when they are taller than the screen.
+    followArrival(firstNew.id, readFrom, resuming);
   }, [
     rows,
     watchesArrivals,
     historyVisible,
     followsEnd,
     followArrival,
-    scrollToLatest,
     retryArrival,
     guardReading,
     unreadLineRowId,

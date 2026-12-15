@@ -447,13 +447,9 @@ export function ChatView({
   const steered = steeredIds.current;
   const inCard = useCallback((delivery: QueueDelivery) => waitsInQueueCard(delivery, steered), [steered]);
   const queueAhead = useMemo(() => queue?.queued.filter(inCard) ?? [], [queue?.queued, inCard]);
-  const steersSend = sendSteers({
-    steersBusySend: queue?.steersBusySend ?? false,
-    activeTurnId,
-    waitingAhead: queueAhead.length,
-    replies: queue?.replies.length ?? 0,
-  });
-  const sendsToQueue = !steersSend && Boolean(queue && (activeTurnId || queueAhead.length || queue.replies.length));
+  const sendsWhileBusy = Boolean(queue && (activeTurnId || queueAhead.length || queue.replies.length));
+  const steersSend = sendsWhileBusy && Boolean(queue && sendSteers(queue));
+  const sendsToQueue = sendsWhileBusy && !steersSend;
   const queueSends = useRef(new Set<string>());
   const routedSends = useRef(new Set<string>());
   if (sendingMessage && !routedSends.current.has(sendingMessage.clientMessageId)) {

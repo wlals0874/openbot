@@ -6,13 +6,8 @@ export function waitsInQueueCard(delivery: Pick<QueueDelivery, "id" | "steerFall
   return Boolean(delivery.steerFallback) || !steered.has(delivery.id);
 }
 
-// A send during a turn goes straight into the list when the host steers it, as on the desktop. One
-// that would wait behind queued messages or replies still joins the queue card.
-export function sendSteers(input: {
-  steersBusySend: boolean;
-  activeTurnId: string | null;
-  waitingAhead: number;
-  replies: number;
-}): boolean {
-  return input.steersBusySend && input.activeTurnId !== null && input.waitingAhead === 0 && input.replies === 0;
+// As on the desktop, a send while the host steers never waits in the queue card, even behind queued
+// messages: it goes into the list, and the host steers it into the turn that runs or starts next.
+export function sendSteers(input: { steersBusySend: boolean }): boolean {
+  return input.steersBusySend;
 }

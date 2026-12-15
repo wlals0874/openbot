@@ -37,10 +37,11 @@ export function morphLabelOpacity(progress: number): number {
   return 1 - clamp01(progress / MORPH_LABEL_END);
 }
 
-// Ease out, so the surface starts off at once and settles into the bubble.
+// Ease in and out, so the pill is seen widening: on ease-out a one-line reply reached its width in
+// about 100ms of a 420ms morph on the phone and read as a swap rather than growth.
 export function morphGrowth(progress: number): number {
   "worklet";
-  return curveAt(CHAT_CURVE.easeOut, clamp01((progress - MORPH_GROW_START) / (MORPH_GROW_END - MORPH_GROW_START)));
+  return curveAt(CHAT_CURVE.easeInOut, clamp01((progress - MORPH_GROW_START) / (MORPH_GROW_END - MORPH_GROW_START)));
 }
 
 export function morphRise(progress: number): number {

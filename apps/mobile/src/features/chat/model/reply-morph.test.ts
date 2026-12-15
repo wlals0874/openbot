@@ -109,7 +109,7 @@ describe("reply morph", () => {
     expect(30 + 570 * morphRise(early)).toBeLessThan(large);
     expect(morphTextOpacity(early, flush, large, 600)).toBe(0);
     expect(morphTextOpacity(early, flush, 12 + 14, 600)).toBeGreaterThan(0);
-    const later = MORPH_GROW_START + MORPH_RISE_LAG + 0.05;
+    const later = MORPH_GROW_START + MORPH_RISE_LAG + 0.1;
     expect(30 + 570 * morphRise(later)).toBeGreaterThan(large);
     expect(morphTextOpacity(later, flush, large, 600)).toBeGreaterThan(0);
     expect(morphTextOpacity(0.95, flush, large, 600)).toBe(1);
@@ -212,10 +212,10 @@ describe("reply morph words", () => {
     const start = startOf({ x: 0, y: 0, width: 90, height: 30 }, size);
     const clip = morphWordsClip(start, size, 0.3, PILL_RADIUS, BUBBLE_RADIUS);
     const view = seen(morphClipShifts(clip), size);
-    expect(view.bottom - view.top).toBeCloseTo(373.27, 2);
-    expect(view.right - view.left).toBeCloseTo(267.03, 2);
+    expect(view.bottom - view.top).toBeCloseTo(65.96, 2);
+    expect(view.right - view.left).toBeCloseTo(148.06, 2);
     expect((view.right - view.left - 90) / 210).toBeGreaterThan((view.bottom - view.top - 30) / 570);
-    expect(morphWordsOpacity(start, size, 0.3, 34)).toBeGreaterThan(0.1);
+    expect(morphWordsOpacity(start, size, 0.3, 34)).toBeGreaterThan(0.05);
     // Before it grows the surface is the pill, and the words are not shown at all.
     const pill = seen(morphClipShifts(morphWordsClip(start, size, MORPH_GROW_START, PILL_RADIUS, BUBBLE_RADIUS)), size);
     expect(pill.bottom - pill.top).toBe(30);
@@ -320,12 +320,13 @@ describe("reply morph words", () => {
     });
   });
 
-  it("widens the surface before it follows down, on the chat's ease-out curve", () => {
+  it("widens the surface before it follows down, on the chat's ease-in-out curve", () => {
     expect(morphRise(MORPH_GROW_START + MORPH_RISE_LAG)).toBeCloseTo(0, 9);
-    expect(morphGrowth(MORPH_GROW_START + MORPH_RISE_LAG)).toBeGreaterThan(0.3);
+    expect(morphGrowth(MORPH_GROW_START + MORPH_RISE_LAG)).toBeGreaterThan(0);
     expect(morphRise(GROWN)).toBe(1);
     const half = MORPH_GROW_START + (MORPH_GROW_END - MORPH_GROW_START) / 2;
-    expect(morphGrowth(half)).toBeGreaterThan(0.85);
+    expect(morphGrowth(half)).toBeGreaterThan(0.4);
+    expect(morphGrowth(half)).toBeLessThan(0.85);
     const insets = { left: 40, top: 20, right: 100, bottom: 60 };
     const frame = morphFrame(insets, 0.5, 0.25);
     expect(frame).toEqual({ left: 20, top: 15, right: 50, bottom: 45 });

@@ -1861,6 +1861,10 @@ function sameRowAgents(kept: readonly MobileAgent[], next: readonly MobileAgent[
 }
 
 const ListHeaderContext = createContext<ReactNode>(null);
+// A thinking row's room: its avatar (36pt) and the row's padding (py-2).
+const THINKING_ROW_ROOM = 36 + 16;
+let keptThinkingRoom = 0;
+
 const ROOM_FOLD = { duration: CHAT_MOTION.replyAppear, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
 
 // The room of a row that left at once, folding away.
@@ -2992,7 +2996,10 @@ export const ChatMessageList = memo(function ChatMessageList({
   const [roomHeld, setRoomHeld] = useState(false);
   if (thinkingHeld && activityCount > visibleActivityRows.length && !roomHeld) setRoomHeld(true);
   if (!thinkingHeld && roomHeld) setRoomHeld(false);
-  const [thinkingRoom, setThinkingRoom] = useState(0);
+  // Until this list has shown a thinking row, its room is the one last measured in any chat, or the
+  // avatar row's own height, so the first send's push already ends where the row joins.
+  const duetWaiting = useContext(ChatMotionTuningContext).duetWaiting;
+  const [thinkingRoom, setThinkingRoom] = useState(() => keptThinkingRoom || (duetWaiting ? 0 : THINKING_ROW_ROOM));
   const thinkingSpacer = roomHeld && thinkingRoom > 0 && visibleActivityRows.length === 0;
   const oneThinkingRow =
     visibleActivityRows.length === 1 && !visibleActivityRows[0]?.leaving && !visibleActivityRows[0]?.gone;
@@ -3491,7 +3498,14 @@ export const ChatMessageList = memo(function ChatMessageList({
         style={
           visibleActivityRows.length || thinkingSpacer ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined
         }
-        onLayout={oneThinkingRow ? ({ nativeEvent }) => setThinkingRoom(nativeEvent.layout.height) : undefined}
+        onLayout={
+          oneThinkingRow
+            ? ({ nativeEvent }) => {
+                keptThinkingRoom = nativeEvent.layout.height;
+                setThinkingRoom(nativeEvent.layout.height);
+              }
+            : undefined
+        }
       >
         {thinkingSpacer ? <View style={{ height: thinkingRoom }} /> : null}
         {foldedRoom.height > 0 ? <FoldingRoom key={foldedRoom.serial} height={foldedRoom.height} /> : null}

@@ -799,8 +799,8 @@ export function ChatView({
   );
   const sendGhost = useSendGhost(motion.moving, composerCardRef, listFrame, outboxKey);
   const composerEdge = useMemo(
-    () => ({ cardRef: composerCardRef, moving: motion.moving, list: listFrame }),
-    [composerCardRef, motion.moving, listFrame],
+    () => ({ cardRef: composerCardRef, moving: motion.moving, following: motion.following, list: listFrame }),
+    [composerCardRef, motion.moving, motion.following, listFrame],
   );
   const reducedMotion = useReducedMotion();
   const cancelSendGhosts = sendGhost.cancelAll;

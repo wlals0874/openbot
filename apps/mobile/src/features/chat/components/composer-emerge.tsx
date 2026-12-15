@@ -43,8 +43,17 @@ import { type ListFrame, placeInList } from "./list-frame";
 // Rows that join the end of the list start out behind the composer and are pushed into view. The
 // list runs under the glass, so without a cut their colour shows through it as they move. These
 // rows are cut at the composer's top edge, and a reply rises from just below that edge.
-export type ComposerEdge = { cardRef: AnimatedRef<ViewInstance>; moving: SharedValue<boolean>; list: ListFrame };
+export type ComposerEdge = {
+  cardRef: AnimatedRef<ViewInstance>;
+  moving: SharedValue<boolean>;
+  // Whether the list follows its end: only then do the rows at its end ride the push.
+  following?: SharedValue<boolean>;
+  list: ListFrame;
+};
 export const ComposerEdgeContext = createContext<ComposerEdge | null>(null);
+// How far a held row stands above its place in the list (ComposerHold). Its measure doesn't see that
+// move, so the cut at the composer's edge adds it.
+const HeldContext = createContext<SharedValue<number> | null>(null);
 // The clock of a rising reply, from its first frame on screen. Its bubble fills in on it, as a sent
 // bubble does.
 const EmergeClockContext = createContext<SharedValue<number> | null>(null);
@@ -113,6 +122,7 @@ export function ComposerEmerge({
   exiting?: ComponentProps<typeof Animated.View>["exiting"];
 }>) {
   const edge = useContext(ComposerEdgeContext);
+  const held = useContext(HeldContext);
   const reducedMotion = useReducedMotion();
   const anchorRef = useAnimatedRef<ViewInstance>();
   const placed = useSharedValue(!edge || morph);
@@ -148,7 +158,7 @@ export function ComposerEmerge({
     }
     // The row's own measure trails a running push; it is placed through the list instead.
     const place = list ? placeInList(list, anchor) : null;
-    const top = place ? place.pageY : anchor.pageY;
+    const top = (place ? place.pageY : anchor.pageY) + (held?.get() ?? 0);
     const rising = rise && !reducedMotion;
     if (!placed.get()) {
       placed.set(true);
@@ -228,6 +238,62 @@ export function ComposerEmerge({
     <Animated.View ref={anchorRef} collapsable={false} exiting={exiting} style={gone ? GONE : undefined}>
       <Animated.View style={[{ overflow: "hidden" }, pop && rise ? POP_ROOM : null, clipStyle]}>
         {rise && !reducedMotion ? <EmergeClockContext value={elapsed}>{content}</EmergeClockContext> : content}
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+// The rows at the end of the list, such as the running tool's line, stay above the composer's edge
+// while a message joins above them. Its room grows in one frame and the push that makes up for it
+// follows, so the rows would dip behind the composer and come back. They are held at the edge until
+// the push carries them there. Rows that never stood clear of the composer at this height, such as
+// one that just joined, are left to be pushed into view. Rows that give way to a reply aren't held:
+// the reply takes their place.
+export function ComposerHold({ off = false, children }: PropsWithChildren<{ off?: boolean }>) {
+  const edge = useContext(ComposerEdgeContext);
+  const boxRef = useAnimatedRef<ViewInstance>();
+  const held = useSharedValue(0);
+  const clearHeight = useSharedValue(-1);
+  const clear = useSharedValue(0);
+  const cardRef = edge?.cardRef;
+  const moving = edge?.moving;
+  const following = edge?.following;
+  const list = edge?.list;
+  const watchRef = useRef<FrameCallback | null>(null);
+  const setWatching = useCallback((on: boolean) => watchRef.current?.setActive(on), []);
+  const watch = useFrameCallback(() => {
+    "worklet";
+    if (!cardRef) return;
+    const card = measure(cardRef);
+    const box = measure(boxRef);
+    if (!card || !box) return;
+    const place = list ? placeInList(list, box) : null;
+    const top = place ? place.pageY : box.pageY;
+    const over = card.pageY - (top + box.height);
+    if (held.get() === 0 && over >= 0) clearHeight.set(box.height);
+    const holds = !off && box.height > 0 && box.height === clearHeight.get() && (following?.get() ?? false);
+    held.set(holds ? Math.min(0, over) : 0);
+    clear.set(held.get() === 0 && !moving?.get() ? clear.get() + 1 : 0);
+    if (clear.get() === CLEAR_FRAMES) scheduleOnRN(setWatching, false);
+  });
+  useEffect(() => {
+    watchRef.current = watch;
+  }, [watch]);
+  useAnimatedReaction(
+    () => moving?.get() ?? false,
+    (now, before) => {
+      if (now && !before) {
+        clear.set(0);
+        scheduleOnRN(setWatching, true);
+      }
+    },
+  );
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: held.get() }] }));
+  if (!edge) return children;
+  return (
+    <Animated.View ref={boxRef} collapsable={false}>
+      <Animated.View style={style}>
+        <HeldContext value={held}>{children}</HeldContext>
       </Animated.View>
     </Animated.View>
   );

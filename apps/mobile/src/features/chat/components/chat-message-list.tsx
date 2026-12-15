@@ -211,6 +211,7 @@ import {
   type ComposerEdge,
   ComposerEdgeContext,
   ComposerEmerge,
+  ComposerHold,
   emergeFillOpacity,
   useEmergeFill,
 } from "./composer-emerge";
@@ -3310,21 +3311,23 @@ export const ChatMessageList = memo(function ChatMessageList({
     <>
       {/* A folded reply above keeps its row gap, so the rows move up by it to stay where they were. */}
       <Animated.View style={visibleActivityRows.length ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined}>
-        {visibleActivityRows.map((spec) => (
-          <ComposerEmerge
-            key={spec.key}
-            exiting={spec.leaving ? undefined : WAITING_OUT}
-            leaving={spec.leaving}
-            gone={spec.gone}
-          >
-            <ChatActivityRow
-              spec={spec}
-              foreground={foreground ?? themeForeground}
-              muted={muted ?? themeMuted}
-              fill={plainBubbleFill}
-            />
-          </ComposerEmerge>
-        ))}
+        <ComposerHold off={visibleActivityRows.some((spec) => spec.leaving || spec.gone)}>
+          {visibleActivityRows.map((spec) => (
+            <ComposerEmerge
+              key={spec.key}
+              exiting={spec.leaving ? undefined : WAITING_OUT}
+              leaving={spec.leaving}
+              gone={spec.gone}
+            >
+              <ChatActivityRow
+                spec={spec}
+                foreground={foreground ?? themeForeground}
+                muted={muted ?? themeMuted}
+                fill={plainBubbleFill}
+              />
+            </ComposerEmerge>
+          ))}
+        </ComposerHold>
       </Animated.View>
       {activityAccessory}
       {onRespondApproval && approvals.length ? (

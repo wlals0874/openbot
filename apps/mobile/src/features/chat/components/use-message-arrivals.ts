@@ -186,17 +186,20 @@ export function useMessagesHeldWhileAway(
 const RESUME_SETTLE_MS = 2500;
 export const ResumeArrivalContext = createContext(false);
 
-export function useResumeWindow(present: boolean, catchingUp: boolean): boolean {
+// The window opens only when the app itself comes back to the foreground. Coming back from a screen
+// over the chat, or a connection that drops for a moment, has nothing to catch up on, and replies
+// then keep their usual entrance and placement.
+export function useResumeWindow(active: boolean, catchingUp: boolean): boolean {
   const [open, setOpen] = useState(false);
-  const wasPresent = useRef(present);
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (present && !wasPresent.current) setOpen(true);
-    wasPresent.current = present;
-  }, [present]);
+    if (active && !wasActive.current) setOpen(true);
+    wasActive.current = active;
+  }, [active]);
   useEffect(() => {
     if (!open || catchingUp) return;
     const timer = setTimeout(() => setOpen(false), RESUME_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [open, catchingUp]);
-  return open || (present && !wasPresent.current);
+  return open || (active && !wasActive.current);
 }

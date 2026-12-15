@@ -2021,7 +2021,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const animateActivity = isFocused && online;
   const animateMessages = animateActivity && appActive;
   const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
-  const resuming = useResumeWindow(animateMessages, catchingUp);
+  const resuming = useResumeWindow(appActive, catchingUp);
   const conversationKey = JSON.stringify([target.serverId, target.kind, target.id, placeKey]);
   const messages = useMessagesHeldWhileAway(
     conversationKey,

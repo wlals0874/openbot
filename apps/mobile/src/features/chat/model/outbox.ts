@@ -59,6 +59,9 @@ export function outboxChatMessage(
     author: "user",
     body: message.text,
     streaming: false,
+    // The send time places the row in its day, so a send that starts a new day draws the day label from
+    // its first frame and the send's push takes it in, rather than the label popping in with the host's copy.
+    createdAt: message.createdAt,
     replyToMessageId: message.replyToMessageId,
     attachments: message.files.map((file) => {
       const image = file.mimeType.startsWith("image/");

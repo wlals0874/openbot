@@ -2938,11 +2938,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     shownActivityKeys.current = new Set(visibleActivityKey ? visibleActivityKey.split("\n") : []);
   }, [visibleActivityKey]);
   const activityCount = activityRows.length;
-  // A held row's room is part of where the send's push ends, so the push need not move again when it joins.
-  const thinkingWaits = thinkingHeld && activityCount > visibleActivityRows.length;
-  const setThinkingWaiting = motion.setThinkingWaiting;
-  useLayoutEffect(() => setThinkingWaiting(thinkingWaits), [setThinkingWaiting, thinkingWaits]);
-  const measureThinking = motion.measureThinking;
+  // A held row keeps its room in the list from the send on, as tall as the last one shown, so the send's
+  // push ends where the row joins and the row takes the room without moving the list again.
+  const [roomHeld, setRoomHeld] = useState(false);
+  if (thinkingHeld && activityCount > visibleActivityRows.length && !roomHeld) setRoomHeld(true);
+  if (!thinkingHeld && roomHeld) setRoomHeld(false);
+  const [thinkingRoom, setThinkingRoom] = useState(0);
+  const thinkingSpacer = roomHeld && thinkingRoom > 0 && visibleActivityRows.length === 0;
   const oneThinkingRow =
     visibleActivityRows.length === 1 && !visibleActivityRows[0]?.leaving && !visibleActivityRows[0]?.gone;
   useEffect(
@@ -3426,13 +3428,12 @@ export const ChatMessageList = memo(function ChatMessageList({
     <>
       {/* A folded reply above keeps its row gap, so the rows move up by it to stay where they were. */}
       <Animated.View
-        style={visibleActivityRows.length ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined}
-        onLayout={
-          oneThinkingRow
-            ? ({ nativeEvent }) => measureThinking(nativeEvent.layout.height - CHAT_ROW_GAP * emptyReplyCount)
-            : undefined
+        style={
+          visibleActivityRows.length || thinkingSpacer ? { marginTop: -CHAT_ROW_GAP * emptyReplyCount } : undefined
         }
+        onLayout={oneThinkingRow ? ({ nativeEvent }) => setThinkingRoom(nativeEvent.layout.height) : undefined}
       >
+        {thinkingSpacer ? <View style={{ height: thinkingRoom }} /> : null}
         <ComposerHold off={visibleActivityRows.some((spec) => spec.leaving || spec.gone)}>
           {visibleActivityRows.map((spec) => (
             <ComposerEmerge

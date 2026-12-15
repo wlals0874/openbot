@@ -23,11 +23,12 @@ export const CHAT_MOTION_DEFAULTS: ChatMotionTuning = {
 };
 
 // The duet, as the lab's "all duet" plays it: the send ghost closes its width first, a reply grows out
-// of its pill in 420ms, the waiting row is the dot pill, and a reply's words are simply there. At
-// 200ms the pill's growth took about 120ms on the phone and read as a bubble popping in.
+// of its pill in 520ms, the waiting row is the dot pill, and a reply's words are simply there. At
+// 200ms the pill's growth took about 120ms on the phone and read as a bubble popping in, and at
+// 420ms a short reply still read as a quick swap.
 export const CHAT_MOTION_DUET: ChatMotionTuning = {
   ghostWidthOmega: 28,
-  replyMorphMs: 420,
+  replyMorphMs: 520,
   duetWaiting: true,
   textReveal: false,
 };

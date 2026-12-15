@@ -4,6 +4,7 @@ import {
   MORPH_GROW_START,
   MORPH_LABEL_END,
   MORPH_RISE_LAG,
+  MORPH_WORDS_START,
   type MorphInsets,
   type MorphSize,
   type MorphStart,
@@ -82,9 +83,11 @@ describe("reply morph", () => {
     expect(morphTextOpacity(MORPH_GROW_START, insets, 22)).toBe(0);
     expect(morphTextOpacity(0.95, insets, 22)).toBe(1);
     expect(morphTextOpacity(1, insets, 22)).toBe(1);
-    // A surface that already covers the first line lets the words start with the growth.
+    // A surface that already covers the first line lets the words start as soon as the status words
+    // are mostly gone, not before.
     const flush = { left: 0, top: 0, right: 100, bottom: 60 };
-    expect(morphTextOpacity(MORPH_GROW_START + 0.1, flush, 22)).toBeGreaterThan(0);
+    expect(morphTextOpacity(MORPH_WORDS_START, flush, 22)).toBe(0);
+    expect(morphTextOpacity(MORPH_WORDS_START + 0.02, flush, 22)).toBeGreaterThan(0);
     let before = 0;
     for (let step = 0; step <= 100; step += 1) {
       const opacity = morphTextOpacity(step / 100, insets, 22);
@@ -108,7 +111,7 @@ describe("reply morph", () => {
     const early = MORPH_GROW_START + MORPH_RISE_LAG + 0.005;
     expect(30 + 570 * morphRise(early)).toBeLessThan(large);
     expect(morphTextOpacity(early, flush, large, 600)).toBe(0);
-    expect(morphTextOpacity(early, flush, 12 + 14, 600)).toBeGreaterThan(0);
+    expect(morphTextOpacity(Math.max(early, MORPH_WORDS_START + 0.005), flush, 12 + 14, 600)).toBeGreaterThan(0);
     const later = MORPH_GROW_START + MORPH_RISE_LAG + 0.1;
     expect(30 + 570 * morphRise(later)).toBeGreaterThan(large);
     expect(morphTextOpacity(later, flush, large, 600)).toBeGreaterThan(0);

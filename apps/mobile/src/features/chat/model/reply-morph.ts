@@ -9,6 +9,7 @@ export const MORPH_GROW_START: number = CHAT_MORPH.growStart;
 export const MORPH_GROW_END: number = CHAT_MORPH.growEnd;
 export const MORPH_RISE_LAG = CHAT_MORPH.riseLag;
 export const MORPH_TEXT_END = CHAT_MORPH.textEnd;
+export const MORPH_WORDS_START = CHAT_MORPH.wordsStart;
 // A pill farther than this from its reply's corner is not the one that reply took over from: the
 // measure came late or from another place, and the reply enters the usual way instead.
 const MORPH_REACH_X = 120;
@@ -74,7 +75,7 @@ export function morphTextOpacity(progress: number, insets: MorphInsets, firstLin
   const lead = Math.max(0, insets.top, insets.left);
   const under = height > 0 && insets.bottom > 0 ? clamp01(1 - (height - firstLine) / insets.bottom) : 0;
   const room = Math.max(lead <= 0 ? 0 : clamp01(1 - firstLine / (2 * lead)), under);
-  const from = Math.min(progressFor(room), MORPH_TEXT_END - 0.05);
+  const from = Math.min(Math.max(progressFor(room), MORPH_WORDS_START), MORPH_TEXT_END - 0.05);
   return clamp01((progress - from) / (MORPH_TEXT_END - from));
 }
 

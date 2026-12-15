@@ -7,8 +7,12 @@ export const CHAT_CURVE = {
   pop: [0.34, 1.4, 0.64, 1],
 } as const;
 
+// Phases of a reply's morph, as shares of its time. The status words fade out over the first third
+// and the reply's words never start before a quarter: at 0.18 with no floor a one-line reply swapped
+// its words in about 100ms on the phone and read as a cut.
 export const CHAT_MORPH = {
-  labelEnd: 0.18,
+  labelEnd: 0.3,
+  wordsStart: 0.24,
   growStart: 0.12,
   growEnd: 0.72,
   riseLag: 0.08,

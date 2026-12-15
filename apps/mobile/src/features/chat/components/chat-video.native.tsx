@@ -22,6 +22,7 @@ import { Play, VideoOff } from "@/shared/ui/icons";
 import { attachmentFrame, FILL, FRAME_RADIUS, MAX_FRAME_WIDTH } from "../model/attachment-frame";
 import { playbackTime } from "../model/playback-time";
 import { shareTypeOptions } from "../model/share-file-type";
+import { knownPoster, rememberPoster } from "../model/video-posters";
 import {
   knownImageDimensions,
   PhotosAccessDenied,
@@ -45,32 +46,15 @@ const SWAP_OUT: CSSTransitionProperties = {
 const SWAP_IN: CSSTransitionProperties = { ...SWAP_OUT, transitionDuration: 200, transitionDelay: 80 };
 
 const UNKNOWN_RATIO = 16 / 9;
-const MAX_POSTERS = 24;
 const POSTER_PIXELS = 720;
 const POSTER_WAIT_MS = 8000;
 
-interface VideoPoster {
-  thumbnail: VideoThumbnail;
-  duration: number | null;
-}
-
-const posters = new Map<string, VideoPoster>();
-
-function rememberPoster(key: string, poster: VideoPoster) {
-  posters.delete(key);
-  posters.set(key, poster);
-  for (const oldest of posters.keys()) {
-    if (posters.size <= MAX_POSTERS) break;
-    posters.delete(oldest);
-  }
-}
-
 function useVideoPoster(key: string, uri: string | null) {
-  const [poster, setPoster] = useState(() => posters.get(key) ?? null);
+  const [poster, setPoster] = useState(() => knownPoster(key));
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     if (!uri) return;
-    const known = posters.get(key);
+    const known = knownPoster(key);
     if (known) {
       setPoster(known);
       return;

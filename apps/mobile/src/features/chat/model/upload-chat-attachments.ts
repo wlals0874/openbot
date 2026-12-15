@@ -1,3 +1,4 @@
+import type { AttachmentSummary } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
 import type { RemoteFileUpload } from "@openbot/team-client/remote-peer";
 import type { ChatMessage } from "./chat-messages";
@@ -75,20 +76,29 @@ export function retainConfirmedAttachments(
   return true;
 }
 
-// A sent photo or video comes back from the host under another id, in the order it was sent. The size
-// the composer read goes with it, so its frame keeps the shape it had while sending instead of growing
-// from an unknown one once the host's copy loads.
-export function confirmedAttachmentDimensions(
+// A sent photo or video comes back from the host under another id, in the order it was sent.
+export function confirmedAttachments<Send extends { messageId: string | null; files: readonly unknown[] }>(
   messages: readonly ChatMessage[],
-  sends: readonly { messageId: string | null; files: readonly { dimensions?: ImageDimensions }[] }[],
-): [string, ImageDimensions][] {
+  sends: readonly Send[],
+): { attachment: AttachmentSummary; send: Send; file: Send["files"][number] }[] {
   const byId = new Map(messages.map((message) => [message.id, message]));
   return sends.flatMap((send) => {
     const message = send.messageId === null ? undefined : byId.get(send.messageId);
     if (message?.kind !== "message") return [];
-    return (message.attachments ?? []).flatMap((attachment, index): [string, ImageDimensions][] => {
-      const dimensions = send.files[index]?.dimensions;
-      return dimensions ? [[attachment.id, dimensions]] : [];
+    return (message.attachments ?? []).flatMap((attachment, index) => {
+      const file = send.files[index];
+      return file === undefined ? [] : [{ attachment, send, file }];
     });
   });
+}
+
+// The size the composer read goes with the host's copy, so its frame keeps the shape it had while sending
+// instead of growing from an unknown one once the host's copy loads.
+export function confirmedAttachmentDimensions(
+  messages: readonly ChatMessage[],
+  sends: readonly { messageId: string | null; files: readonly { dimensions?: ImageDimensions }[] }[],
+): [string, ImageDimensions][] {
+  return confirmedAttachments(messages, sends).flatMap(({ attachment, file }): [string, ImageDimensions][] =>
+    file.dimensions ? [[attachment.id, file.dimensions]] : [],
+  );
 }

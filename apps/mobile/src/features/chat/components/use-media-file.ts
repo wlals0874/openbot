@@ -46,6 +46,15 @@ export function mediaFileErrorText(error: Error, text: MobileText): string {
 }
 
 const mediaWrites = new Map<string, Promise<void>>();
+const keptFiles = new Map<string, Promise<void>>();
+
+// A file the phone already has for an attachment, such as a video it just sent, is being put in place.
+export function keepingMediaFile(attachmentId: string, done: Promise<void>) {
+  keptFiles.set(attachmentId, done);
+  void done.finally(() => {
+    if (keptFiles.get(attachmentId) === done) keptFiles.delete(attachmentId);
+  });
+}
 
 export function writeMediaFile(file: File, base64: string): Promise<void> {
   const running = mediaWrites.get(file.uri);
@@ -128,6 +137,7 @@ export async function downloadMediaFile(
   downloadAttachment: DownloadAttachment,
   { tapped, wanted }: { tapped: boolean; wanted: () => boolean },
 ): Promise<string> {
+  await keptFiles.get(attachment.id);
   const file = mediaFile(serverId, attachment);
   if (file.exists && file.size === attachment.size) return file.uri;
   const key = downloadKey(serverId, attachment.id);

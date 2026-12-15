@@ -107,7 +107,7 @@ import {
 import type { OutboxDraft, OutboxStore } from "../model/outbox-store";
 import { queueReceiptMessages, queueRowsWithHeldEdit } from "../model/queue-edit-draft";
 import { sendSteers, waitsInQueueCard } from "../model/steered-sends";
-import { confirmedAttachmentDimensions, retainConfirmedAttachments } from "../model/upload-chat-attachments";
+import { confirmedAttachments, retainConfirmedAttachments } from "../model/upload-chat-attachments";
 import { voiceAccent, voicePalette } from "../model/voice-palette";
 import { knownImageDimensions, rememberImageDimensions } from "./attachment-preview";
 import {
@@ -131,6 +131,7 @@ import { addPastedFiles, ChatDropTarget } from "./composer-paste-target";
 import { type ComposerVoice, liveVoice } from "./composer-voice";
 import { DuetReceiptContext, READ_AFTER_MS } from "./duet-waiting-pill";
 import { QUEUE_WAIT_MS, SendGhostLayer, useSendGhost } from "./send-ghost";
+import { keepSentVideo } from "./sent-video";
 import type { ChatQueueController } from "./use-chat-queue";
 import {
   openDictationSettings,
@@ -604,17 +605,20 @@ export function ChatView({
   );
   const messages = useMemo(() => {
     // Before the host's copy of a sent photo draws, so its first frame already has the photo's shape.
-    for (const [id, dimensions] of confirmedAttachmentDimensions(projectedMessages, outboxMessages))
-      if (!knownImageDimensions(id)) {
-        diag("media.confirm", { id: id.slice(-8), dims: dimensions });
-        rememberImageDimensions(id, dimensions);
+    for (const { attachment, send, file } of confirmedAttachments(projectedMessages, outboxMessages)) {
+      if (file.dimensions && !knownImageDimensions(attachment.id)) {
+        diag("media.confirm", { id: attachment.id.slice(-8), dims: file.dimensions });
+        rememberImageDimensions(attachment.id, file.dimensions);
       }
+      if (file.mimeType.startsWith("video/"))
+        keepSentVideo(target.serverId, attachment, file.id, outbox.previewUri(send, file));
+    }
     return presentChatMessages(
       queuedMessageIds.size ? projectedMessages.filter((item) => !queuedMessageIds.has(item.id)) : projectedMessages,
       pendingMessages,
       messageAliases,
     );
-  }, [projectedMessages, pendingMessages, messageAliases, queuedMessageIds, outboxMessages]);
+  }, [projectedMessages, pendingMessages, messageAliases, queuedMessageIds, outboxMessages, outbox, target.serverId]);
   const hostCaughtUp =
     ready &&
     showsOnline(server) &&

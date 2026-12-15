@@ -1866,7 +1866,8 @@ function sameRowAgents(kept: readonly MobileAgent[], next: readonly MobileAgent[
 const ListHeaderContext = createContext<ReactNode>(null);
 // A thinking row's room: its avatar (36pt) and the row's padding (py-2).
 const THINKING_ROW_ROOM = 36 + 16;
-let keptThinkingRoom = 0;
+// The last measured thinking row room for each font scale, since the row's text grows with it.
+const keptThinkingRoom = new Map<number, number>();
 
 const ROOM_FOLD = { duration: CHAT_MOTION.replyAppear, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
 
@@ -3029,10 +3030,12 @@ export const ChatMessageList = memo(function ChatMessageList({
   const [roomHeld, setRoomHeld] = useState(false);
   if (thinkingHeld && activityCount > visibleActivityRows.length && !roomHeld) setRoomHeld(true);
   if (!thinkingHeld && roomHeld) setRoomHeld(false);
-  // Until this list has shown a thinking row, its room is the one last measured in any chat, or the
+  // Until this list has shown a thinking row, its room is the one last measured in any chat at this font scale, or the
   // avatar row's own height, so the first send's push already ends where the row joins.
   const duetWaiting = useContext(ChatMotionTuningContext).duetWaiting;
-  const [thinkingRoom, setThinkingRoom] = useState(() => keptThinkingRoom || (duetWaiting ? 0 : THINKING_ROW_ROOM));
+  const [thinkingRoom, setThinkingRoom] = useState(
+    () => keptThinkingRoom.get(screen.fontScale) || (duetWaiting ? 0 : THINKING_ROW_ROOM),
+  );
   const thinkingSpacer = roomHeld && thinkingRoom > 0 && visibleActivityRows.length === 0;
   const oneThinkingRow =
     visibleActivityRows.length === 1 && !visibleActivityRows[0]?.leaving && !visibleActivityRows[0]?.gone;
@@ -3538,7 +3541,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         onLayout={
           oneThinkingRow
             ? ({ nativeEvent }) => {
-                keptThinkingRoom = nativeEvent.layout.height;
+                keptThinkingRoom.set(screen.fontScale, nativeEvent.layout.height);
                 setThinkingRoom(nativeEvent.layout.height);
               }
             : undefined

@@ -188,12 +188,15 @@ export const ResumeArrivalContext = createContext(false);
 
 // The window opens only when the app itself comes back to the foreground. Coming back from a screen
 // over the chat, or a connection that drops for a moment, has nothing to catch up on, and replies
-// then keep their usual entrance and placement.
-export function useResumeWindow(active: boolean, catchingUp: boolean): boolean {
+// then keep their usual entrance and placement. While open it gives when the app went away, so a
+// list touched since is told apart from one left as it was.
+export function useResumeWindow(active: boolean, catchingUp: boolean): number | null {
   const [open, setOpen] = useState(false);
   const wasActive = useRef(active);
+  const awayAt = useRef(0);
   useEffect(() => {
     if (active && !wasActive.current) setOpen(true);
+    if (!active) awayAt.current = Date.now();
     wasActive.current = active;
   }, [active]);
   useEffect(() => {
@@ -201,5 +204,5 @@ export function useResumeWindow(active: boolean, catchingUp: boolean): boolean {
     const timer = setTimeout(() => setOpen(false), RESUME_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [open, catchingUp]);
-  return open || (active && !wasActive.current);
+  return open || (active && !wasActive.current) ? awayAt.current : null;
 }

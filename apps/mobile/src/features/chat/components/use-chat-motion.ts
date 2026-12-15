@@ -511,9 +511,12 @@ export function useChatMotion(
   frameByLibrary.current = libraryFrame;
   const endFollowNow = useRef(endFollow);
   endFollowNow.current = endFollow;
+  // When the finger last came down on the list.
+  const touchedAt = useRef(0);
   const setTouch = useCallback((down: boolean) => {
     const was = touching.current;
     touching.current = down;
+    if (down) touchedAt.current = Date.now();
     if (touchRedraws(was, down, endFollowNow.current)) drawTouch((drawn) => drawn + 1);
   }, []);
   const [queue] = useState(() => createMotionQueue(requestAnimationFrame, cancelAnimationFrame));
@@ -1732,13 +1735,15 @@ export function useChatMotion(
   // readFromIds are where reading may start, in order: the row with the New line when it is in the
   // batch, then the first bubble of replies that keep coming one after another. When the rows from
   // there are taller than the room, that row reaches the top and the list stops. Without one the
-  // list follows the end. Replies caught up on return (`catchUp`) are followed from wherever the
-  // list was left, so they land at the end or, when taller than the room, at their first bubble.
+  // list follows the end. Replies caught up on return are followed from wherever the list was left,
+  // so they land at the end or, when taller than the room, at their first bubble. `awayFrom` is when
+  // the app went away; a list touched since, or still moving under the finger, is left alone.
   const followArrival = useCallback(
-    (firstNewId: string, readFromIds: readonly string[], catchUp = false) => {
+    (firstNewId: string, readFromIds: readonly string[], awayFrom: number | null = null) => {
       if (arrivalFrame.current !== null) return;
+      const catchUp =
+        awayFrom !== null && touchedAt.current < awayFrom && !touching.current && !dragging.get() && !momentum.get();
       if (catchUp) {
-        momentum.set(false);
         resumeTouch();
         arrivalRetry.drop();
         setStopped(false);
@@ -1848,6 +1853,7 @@ export function useChatMotion(
       setStopped,
       setFollowing,
       momentum,
+      dragging,
       resumeTouch,
       header,
       moveTo,

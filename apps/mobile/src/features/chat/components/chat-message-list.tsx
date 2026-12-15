@@ -2021,7 +2021,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   const animateActivity = isFocused && online;
   const animateMessages = animateActivity && appActive;
   const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
-  const resuming = useResumeWindow(appActive, catchingUp);
+  const resumedFrom = useResumeWindow(appActive, catchingUp);
+  const resuming = resumedFrom !== null;
   const conversationKey = JSON.stringify([target.serverId, target.kind, target.id, placeKey]);
   const messages = useMessagesHeldWhileAway(
     conversationKey,
@@ -3191,8 +3192,9 @@ export const ChatMessageList = memo(function ChatMessageList({
       resuming,
     });
     // Replies caught up on return are followed even when the list was read from higher up: to the
-    // end, or to the first bubble when they are taller than the screen.
-    followArrival(firstNew.id, readFrom, resuming);
+    // end, or to the first bubble when they are taller than the screen. A list touched since the app
+    // went away stays where the person put it.
+    followArrival(firstNew.id, readFrom, resumedFrom);
   }, [
     rows,
     watchesArrivals,
@@ -3203,6 +3205,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     guardReading,
     unreadLineRowId,
     resuming,
+    resumedFrom,
   ]);
   const list = useMemo(
     () => (

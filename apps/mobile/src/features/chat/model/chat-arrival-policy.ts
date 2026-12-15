@@ -77,6 +77,15 @@ export const PROTECT_SINGLE_LONG_REPLY = true;
 const FIRST_LINE_TOLERANCE = 1;
 
 export const ARRIVAL_FOLLOW_OVERFLOW = 96;
+const FOLLOW_ROOM_SHARE = 1 / 3;
+
+// How far a measured arrival may run past the room and still be followed to its end: a third of
+// the room, and never less than the fixed allowance. Only taller arrivals stop at their first line.
+export function arrivalAllowance(room: number) {
+  return Number.isFinite(room) && room > 0
+    ? Math.max(ARRIVAL_FOLLOW_OVERFLOW, room * FOLLOW_ROOM_SHARE)
+    : ARRIVAL_FOLLOW_OVERFLOW;
+}
 
 export function arrivalOverflow(end: number, firsts: readonly number[], header: number, gap: number, scroll: number) {
   if (!Number.isFinite(scroll) || !Number.isFinite(header) || !Number.isFinite(gap) || Number.isNaN(end)) return null;

@@ -20,7 +20,7 @@ import { diag } from "@/shared/lib/diag-log";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
 import {
-  ARRIVAL_FOLLOW_OVERFLOW,
+  arrivalAllowance,
   arrivalOverflow,
   arrivalStop,
   END_SLACK,
@@ -1108,7 +1108,7 @@ export function useChatMotion(
     arrivalRecheck.current = null;
     const end = batchEnd(first, sizes, true, arrivalRoom());
     const overflow = readingOverflow(end, step.readFrom);
-    if (readingStop(end, step.readFrom, ARRIVAL_FOLLOW_OVERFLOW) !== null) {
+    if (readingStop(end, step.readFrom, arrivalAllowance(arrivalRoom())) !== null) {
       diag("chat.arrival", { mode: "recheck-stop", end: Math.round(end), overflow });
       return true;
     }
@@ -1954,7 +1954,7 @@ export function useChatMotion(
         // has already gone past the header was read, or followed while it grew. Rows without a size
         // can't be trusted to fit, so the list stops at the candidate until they are measured.
         const hasCandidate = readingCandidates(pass.readFrom, guardReleased.current).length > 0;
-        const allowance = measured ? ARRIVAL_FOLLOW_OVERFLOW : 0;
+        const allowance = measured ? arrivalAllowance(room) : 0;
         const target = readingStop(
           measured || !hasCandidate ? end : Number.POSITIVE_INFINITY,
           pass.readFrom,

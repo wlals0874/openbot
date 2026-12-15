@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  ARRIVAL_FOLLOW_OVERFLOW,
+  arrivalAllowance,
   arrivalDelay,
   arrivalDestination,
   arrivalStop,
@@ -80,6 +82,14 @@ describe("chat motion", () => {
 });
 
 describe("first line stop", () => {
+  it("follows a measured arrival that runs past the room by up to a third of it", () => {
+    expect(arrivalAllowance(772)).toBeCloseTo(772 / 3);
+    expect(arrivalAllowance(200)).toBe(ARRIVAL_FOLLOW_OVERFLOW);
+    expect(arrivalAllowance(Number.NaN)).toBe(ARRIVAL_FOLLOW_OVERFLOW);
+    expect(arrivalStop(1000 + 250, [1000 + 140 + 12], 140, 12, 0, arrivalAllowance(772))).toBeNull();
+    expect(arrivalStop(1000 + 300, [1000 + 140 + 12], 140, 12, 0, arrivalAllowance(772))).toBe(1000);
+  });
+
   const header = 140;
   const gap = 12;
   const viewport = 700;

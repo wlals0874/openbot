@@ -104,6 +104,7 @@ export function useChatQueue(
   activeTurnId: string | null,
   steers: boolean,
   messages: readonly ConversationMessage[] = EMPTY_MESSAGES,
+  hostSteers = false,
 ) {
   const workspace = useMobileWorkspaceReader();
   const canEditQueue = useMobileWorkspaceSelector((current) => current.canEditQueue(serverId));
@@ -466,6 +467,9 @@ export function useChatQueue(
       activeTurnId,
       steers,
       steerRefused: steers && routineRunsTurn(query.data?.deliveries, activeTurnId),
+      // A message sent during a turn goes straight into it: the host steers it, so it never waits
+      // in the queue card.
+      steersBusySend: hostSteers && steers && !routineRunsTurn(query.data?.deliveries, activeTurnId),
       begin,
       save,
       refresh,
@@ -566,6 +570,7 @@ export function useChatQueue(
       online,
       activeTurnId,
       steers,
+      hostSteers,
       begin,
       save,
       refresh,

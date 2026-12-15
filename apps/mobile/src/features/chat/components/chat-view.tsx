@@ -1,6 +1,6 @@
 import { avatarHeadColor } from "@openbot/brand/bloub-avatar";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
-import type { ConversationMessage } from "@openbot/contracts/ipc";
+import type { ConversationMessage, QueueDelivery } from "@openbot/contracts/ipc";
 import { markdownPlainText } from "@openbot/contracts/markdown-preview-text";
 import { serializeSelectionInstruction } from "@openbot/contracts/selection-instruction";
 import { useQueryClient } from "@tanstack/react-query";
@@ -106,6 +106,7 @@ import {
 } from "../model/outbox";
 import type { OutboxDraft, OutboxStore } from "../model/outbox-store";
 import { queueReceiptMessages, queueRowsWithHeldEdit } from "../model/queue-edit-draft";
+import { sendSteers, waitsInQueueCard } from "../model/steered-sends";
 import { confirmedAttachmentDimensions, retainConfirmedAttachments } from "../model/upload-chat-attachments";
 import { voiceAccent, voicePalette } from "../model/voice-palette";
 import { knownImageDimensions, rememberImageDimensions } from "./attachment-preview";
@@ -432,12 +433,33 @@ export function ChatView({
   );
   const sendingMessage = outboxMessages.find((message) => message.state === "sending") ?? null;
   const sendingUpload = sendingMessage ? outboxSnapshot.uploads.get(sendingMessage.clientMessageId) : undefined;
-  const sendsToQueue = Boolean(queue && (activeTurnId || queue.queued.length || queue.replies.length));
+  // A send the host steers into the running turn goes into the list as any send does and never shows
+  // in the queue card.
+  const steeredSends = useRef(new Set<string>());
+  const steeredIds = useRef<ReadonlySet<string>>(new Set());
+  for (const message of outboxMessages)
+    if (
+      message.messageId !== null &&
+      steeredSends.current.has(message.clientMessageId) &&
+      !steeredIds.current.has(message.messageId)
+    )
+      steeredIds.current = new Set([...steeredIds.current, message.messageId]);
+  const steered = steeredIds.current;
+  const inCard = useCallback((delivery: QueueDelivery) => waitsInQueueCard(delivery, steered), [steered]);
+  const queueAhead = useMemo(() => queue?.queued.filter(inCard) ?? [], [queue?.queued, inCard]);
+  const steersSend = sendSteers({
+    steersBusySend: queue?.steersBusySend ?? false,
+    activeTurnId,
+    waitingAhead: queueAhead.length,
+    replies: queue?.replies.length ?? 0,
+  });
+  const sendsToQueue = !steersSend && Boolean(queue && (activeTurnId || queueAhead.length || queue.replies.length));
   const queueSends = useRef(new Set<string>());
   const routedSends = useRef(new Set<string>());
   if (sendingMessage && !routedSends.current.has(sendingMessage.clientMessageId)) {
     routedSends.current.add(sendingMessage.clientMessageId);
     if (sendsToQueue) queueSends.current.add(sendingMessage.clientMessageId);
+    if (steersSend) steeredSends.current.add(sendingMessage.clientMessageId);
   } else if (sendingMessage && !sendsToQueue) queueSends.current.delete(sendingMessage.clientMessageId);
   const sendingToQueue = Boolean(sendingMessage && queueSends.current.has(sendingMessage.clientMessageId));
   const queueDeliveries = queue?.deliveries;
@@ -468,11 +490,10 @@ export function ChatView({
       };
     return sentToQueue ? { message: outboxRow(outbox, sentToQueue), progress: 0, total: 0, cancel: () => {} } : null;
   }, [sentToQueue, sendingToQueue, sendingMessage, sendingUpload?.completed, outbox, ghostQueued]);
-  const queued = queue?.queued;
   const heldQueueEdit = queue?.edit?.delivery ?? null;
   const queueRows = useMemo(
-    () => (queued ? queueRowsWithHeldEdit(queued, heldQueueEdit) : []),
-    [queued, heldQueueEdit],
+    () => (queue ? queueRowsWithHeldEdit(queueAhead, heldQueueEdit) : []),
+    [queue, queueAhead, heldQueueEdit],
   );
   const queueCount = queueRows.length + (queuePending ? 1 : 0);
   usePublishedQueuedChat(queue?.chatId ?? `${target.serverId}:${target.id}`, queue ?? null, queuePending);
@@ -543,10 +564,15 @@ export function ChatView({
     () =>
       new Set(
         queue?.deliveries
-          .filter((item) => (item.status === "queued" || item.status === "cancelled") && item.sender.kind !== "routine")
+          .filter(
+            (item) =>
+              (item.status === "queued" || item.status === "cancelled") &&
+              item.sender.kind !== "routine" &&
+              inCard(item),
+          )
           .map((item) => item.id) ?? [],
       ),
-    [queue?.deliveries],
+    [queue?.deliveries, inCard],
   );
   const sendBaselines = useRef(new Map<string, ReadonlySet<string>>());
   if (
@@ -605,6 +631,7 @@ export function ChatView({
       if (message?.state === "sending" || message?.state === "sent") continue;
       routedSends.current.delete(id);
       queueSends.current.delete(id);
+      steeredSends.current.delete(id);
     }
     const received = outboxMessages.filter((message) => message.messageId !== null);
     const receivedAliases = new Map(

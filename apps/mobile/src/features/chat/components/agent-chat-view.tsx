@@ -2,6 +2,7 @@ import { itemTypeCountsAsUnread } from "@openbot/contracts/conversation-read";
 import type { RespondToPromptInput } from "@openbot/contracts/ipc";
 import { router, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAgentHostSteers } from "@/features/agents/model/use-agent-host-steers";
 import { useAgentSteers } from "@/features/agents/model/use-agent-steers";
 import { showFailureAlert } from "@/features/analytics/failure-reports";
 import { useMobileSession } from "@/features/auth/context/mobile-session-context";
@@ -193,6 +194,7 @@ export function MobileChatView({
   );
   const online = server?.state === "online";
   const { steers } = useAgentSteers(agent);
+  const hostSteers = useAgentHostSteers(agent, server);
   const queue = useChatQueue(
     agent.id,
     agent.serverId,
@@ -200,6 +202,7 @@ export function MobileChatView({
     conversation?.activeTurnId ?? null,
     steers,
     conversation?.messages,
+    hostSteers,
   );
   const withLiveQuestions = useMemo(() => {
     if (!online || !threadId) return projected;

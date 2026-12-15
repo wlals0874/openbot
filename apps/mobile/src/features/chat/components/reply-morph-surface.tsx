@@ -148,8 +148,12 @@ export function useReplyMorph(
         return;
       }
       // Only the place measured for this reply's own task: an earlier one is never read as its own.
-      const from = slots && key && token ? pillRectFor(slots.get(), key, token) : null;
+      const measuredFrom = slots && key && token ? pillRectFor(slots.get(), key, token) : null;
       const placed = bubble && bubble.width > 0 && bubble.height > 0 && list ? placeInList(list, bubble) : null;
+      // The duet's row is only as tall as its pill, and an update takes the row's place: the pill's
+      // top is the bubble's. Its measure can predate a row above that changed in the same commit,
+      // such as the read mark going, which would start the surface that far off.
+      const from = measuredFrom && standing && look && placed ? { ...measuredFrom, y: placed.contentY } : measuredFrom;
       const ready = bubble && placed && from;
       if (!ready && tries.get() + 1 < MEASURE_FRAMES) {
         tries.set(tries.get() + 1);
@@ -163,11 +167,12 @@ export function useReplyMorph(
         ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
         : null;
       if (from && grown) start.set({ ...grown, pillWidth: from.width });
-      if (from && placed && bubble)
+      // The top is logged as measured, so a row above that moved still shows.
+      if (measuredFrom && placed && bubble)
         scheduleOnRN(
           logMorphFrom,
-          Math.round(from.x - bubble.pageX),
-          Math.round(from.y - placed.contentY),
+          Math.round(measuredFrom.x - bubble.pageX),
+          Math.round(measuredFrom.y - placed.contentY),
           grown !== null,
           standing,
         );

@@ -15,13 +15,14 @@ import { router } from "expo-router";
 import { Typography } from "heroui-native";
 import { useThemeColor } from "heroui-native/hooks";
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, Fragment, memo, type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
 import {
   type ColorValue,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  type TextProps,
   type TextStyle,
   View,
   type ViewStyle,
@@ -1151,7 +1152,7 @@ function paragraph(token: Tokens.Paragraph | Tokens.Text, presentation: TextPres
   }
   const direction = textDirection(token.raw, presentation.direction);
   return (
-    <Text
+    <FittedText
       lineBreakStrategyIOS={CHAT_LINE_BREAK}
       selectable={presentation.selectable}
       style={[
@@ -1162,7 +1163,31 @@ function paragraph(token: Tokens.Paragraph | Tokens.Text, presentation: TextPres
     >
       {directionMark(token.raw, direction)}
       {token.tokens ? inline(token.tokens, presentation) : decodeHtmlEntities(token.text)}
-    </Text>
+    </FittedText>
+  );
+}
+
+// Where a bubble that sizes itself to its words (ChatBubble) hears how far each paragraph's lines reach.
+// null drops a paragraph that left.
+export const ChatTextFitContext = createContext<((paragraph: string, reach: number | null) => void) | null>(null);
+
+function FittedText(props: TextProps) {
+  const report = useContext(ChatTextFitContext);
+  const paragraph = useId();
+  useEffect(() => (report ? () => report(paragraph, null) : undefined), [report, paragraph]);
+  return (
+    <Text
+      {...props}
+      onTextLayout={
+        report
+          ? ({ nativeEvent }) =>
+              report(
+                paragraph,
+                nativeEvent.lines.reduce((reach, line) => Math.max(reach, line.x + line.width), 0),
+              )
+          : undefined
+      }
+    />
   );
 }
 
@@ -1324,6 +1349,12 @@ export function chatMarkdownHasTable(body: string, finished: boolean, looseTable
 // code block draws in a shape the composer's text can't turn into.
 export function chatMarkdownIsPlain(body: string): boolean {
   return parseChatBody(body, true, true).every((token) => token.type === "paragraph" || token.type === "space");
+}
+
+// Whether a bubble can size itself to its body's lines: plain paragraphs, which all report them.
+export function chatMarkdownFits(body: string, finished: boolean): boolean {
+  if (chatMathStart(body) !== undefined) return false;
+  return parseChatBody(body, finished, true).every((token) => token.type === "paragraph" || token.type === "space");
 }
 
 interface BlockGroup {

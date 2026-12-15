@@ -32,6 +32,7 @@ import {
 import {
   AccessibilityInfo,
   type GestureResponderEvent,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   Pressable,
   StyleSheet,
@@ -79,7 +80,13 @@ import {
   SkillEventRow,
 } from "@/features/chat/components/chat-event-rows";
 import { ChatExchangeGroup, ChatExchangeMarker } from "@/features/chat/components/chat-exchange-marker";
-import { ChatMarkdown, chatMarkdownHasTable, openMessageLink } from "@/features/chat/components/chat-markdown";
+import {
+  ChatMarkdown,
+  ChatTextFitContext,
+  chatMarkdownFits,
+  chatMarkdownHasTable,
+  openMessageLink,
+} from "@/features/chat/components/chat-markdown";
 import { ChatMemoryChanges } from "@/features/chat/components/chat-memory-changes";
 import { ChatPlan } from "@/features/chat/components/chat-plan";
 import { ChatQuestionPrompt } from "@/features/chat/components/chat-question-prompt";
@@ -354,6 +361,9 @@ const FOLDED = { height: 0, overflow: "hidden" } as const;
 const MORPH_ROOM = { overflow: "visible" } as const;
 // A reply bubble's padding, as its row sets it (bubbleFor).
 const BUBBLE_PADDING = "px-4 py-3";
+// Its sides, px-4, and the room its words keep past their longest line when it sizes itself to them.
+const BUBBLE_SIDES = 32;
+const FIT_SLACK = 2;
 
 const PHOTO_TARGET = { maxWidth: "100%" } as const;
 // Hidden until the photo flying from the composer lands on it, then shown in that same frame.
@@ -381,8 +391,11 @@ function ChatBubble({
   flightId,
   pill = null,
   streaming = false,
+  fits,
 }: PropsWithChildren<{
   agent: boolean;
+  // The list's width, when the body is plain paragraphs the bubble can size to (chatMarkdownFits).
+  fits?: number;
   flightId?: string;
   streaming?: boolean;
   // The waiting row's status surface this reply takes over from: its backdrop grows out of it.
@@ -393,6 +406,40 @@ function ChatBubble({
   style: ComponentProps<typeof Animated.View>["style"];
 }>) {
   const reducedMotion = useReducedMotion();
+  // iOS gives wrapped text the whole width it may take, so a bubble whose lines break short of it
+  // stays wider than its words. Once its words wrap, they keep that width to lay out in, so their lines
+  // don't change, and the bubble narrows to the longest of them.
+  const reaches = useRef(new Map<string, number>());
+  const [reach, setReach] = useState(0);
+  const [room, setRoom] = useState<{ fits: number; width: number } | null>(null);
+  const report = useCallback((paragraph: string, next: number | null) => {
+    if (next === null) reaches.current.delete(paragraph);
+    else reaches.current.set(paragraph, next);
+    let widest = 0;
+    for (const value of reaches.current.values()) widest = Math.max(widest, value);
+    setReach(widest);
+  }, []);
+  const roomWidth = fits !== undefined && room?.fits === fits ? room.width : null;
+  const fitWidth =
+    roomWidth !== null && reach > 0 && reach + FIT_SLACK < roomWidth ? Math.ceil(reach) + FIT_SLACK : null;
+  const measureRoom = useCallback(
+    (event: LayoutChangeEvent) => {
+      if (fits === undefined) return;
+      const width = event.nativeEvent.layout.width;
+      setRoom((last) => (last?.fits === fits && last.width === width ? last : { fits, width }));
+    },
+    [fits],
+  );
+  const words =
+    fits === undefined ? (
+      children
+    ) : (
+      <ChatTextFitContext value={report}>
+        <View onLayout={measureRoom} style={fitWidth !== null ? { width: roomWidth ?? undefined } : undefined}>
+          {children}
+        </View>
+      </ChatTextFitContext>
+    );
   const shown = useSharedValue(collapsed ? 0 : 1);
   useLayoutEffect(() => {
     shown.set(collapsed ? 0 : withTiming(1, REPLY_APPEAR));
@@ -446,6 +493,7 @@ function ChatBubble({
         // The surface starts on the pill, which can reach past a short reply.
         morph.morphing ? MORPH_ROOM : undefined,
         collapsed ? FOLDED : undefined,
+        fitWidth !== null ? { width: fitWidth + BUBBLE_SIDES } : undefined,
       ]}
     >
       {agent ? (
@@ -472,10 +520,10 @@ function ChatBubble({
       ) : null}
       {morph.active ? (
         <ReplyMorphWords morph={morph.words} className={padded ? BUBBLE_PADDING : undefined}>
-          {children}
+          {words}
         </ReplyMorphWords>
       ) : (
-        children
+        words
       )}
     </Animated.View>
   );
@@ -1061,6 +1109,10 @@ const MessageRow = memo(function MessageRow({
     looseTables,
     remoteContent: shared.remoteContent,
   };
+  const fits = useMemo(
+    () => message.kind === "message" && chatMarkdownFits(fileBody, finishedBody),
+    [message.kind, fileBody, finishedBody],
+  );
   const bubbleFor = useCallback(
     (children: ReactNode, key?: string) =>
       message.kind === "message" ? (
@@ -1072,6 +1124,7 @@ const MessageRow = memo(function MessageRow({
           pill={key === undefined ? pill : null}
           streaming={key === undefined && message.streaming}
           flightId={key === undefined && !selecting ? flightId : undefined}
+          fits={key === undefined && fits ? shared.listWidth : undefined}
           className={
             message.author === "user"
               ? `max-w-full self-end px-4 py-3 ${userBubbleStyle || memberColor || plainBubbleFill ? "" : "bg-control/60"}`
@@ -1107,6 +1160,7 @@ const MessageRow = memo(function MessageRow({
       solidBubbleSurface,
       flightId,
       selecting,
+      fits,
     ],
   );
   const sentTable = useCallback(

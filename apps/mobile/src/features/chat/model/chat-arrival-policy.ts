@@ -71,6 +71,12 @@ export function arrivalDestination(end: number, first: number, header: number) {
   return Math.max(0, Math.min(end, first - header));
 }
 
+// Replies that arrive while the chat is open stop where reading starts (the New line, the first
+// reply of a run) when they are taller than the room. Off for now: which replies were already read
+// can't be told well enough, and a stop at a reply that was there before the chat opened looks like a
+// wrong place, so every arrival follows the end.
+export const READING_STOPS = false;
+
 // A single reply taller than the room stops with its first line under the header, like a batch.
 // Set to false and a single reply follows the end however tall it is.
 export const PROTECT_SINGLE_LONG_REPLY = true;

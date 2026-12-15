@@ -114,7 +114,7 @@ import {
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
-import { arrivalReadFrom, PROTECT_SINGLE_LONG_REPLY } from "@/features/chat/model/chat-arrival-policy";
+import { arrivalReadFrom, PROTECT_SINGLE_LONG_REPLY, READING_STOPS } from "@/features/chat/model/chat-arrival-policy";
 import { chatHeaderHeight } from "@/features/chat/model/chat-layout";
 import { chatListView } from "@/features/chat/model/chat-list-view";
 import {
@@ -3345,7 +3345,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     // no such place: the person may have read them elsewhere, so they are followed to the end.
     const guard: string[] = [];
     let lead: string | null = null;
-    if (watchesArrivals && !followsEnd && resumedFrom === null) {
+    if (READING_STOPS && watchesArrivals && !followsEnd && resumedFrom === null) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
       const batchStart = batchStartId.current ? rows.findIndex((row) => row.id === batchStartId.current) : -1;
@@ -3367,11 +3367,13 @@ export const ChatMessageList = memo(function ChatMessageList({
     const newLine =
       unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > previousIndex ? unreadLineRowId : null;
     const arrived = rows.slice(previousIndex + 1).filter(isReply);
-    const readFrom = arrivalReadFrom(
-      newLine,
-      arrived.map((row) => row.id),
-      PROTECT_SINGLE_LONG_REPLY,
-    );
+    const readFrom = READING_STOPS
+      ? arrivalReadFrom(
+          newLine,
+          arrived.map((row) => row.id),
+          PROTECT_SINGLE_LONG_REPLY,
+        )
+      : [];
     if (arrived[0]) batchStartId.current = arrived[0].id;
     diag("chat.arrivalBatch", {
       rows: rows.length - previousIndex - 1,

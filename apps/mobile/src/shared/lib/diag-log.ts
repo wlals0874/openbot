@@ -48,8 +48,10 @@ const stamp = (ms: number) => {
 };
 
 function queueFileLine(ms: number, line: string) {
+  const stamped = `${stamp(ms)} ${line}\n`;
+  queueUpload(stamped);
   if (fileBroken) return;
-  fileLines.push(`${stamp(ms)} ${line}\n`);
+  fileLines.push(stamped);
   if (!fileTimer) fileTimer = setTimeout(flushDiagFile, FILE_FLUSH_MS);
 }
 
@@ -75,6 +77,62 @@ export function flushDiagFile() {
     fileBroken = true;
     console.log(`${TAG} ${Date.now()} diag.file.error ${toText(error)}`);
   }
+}
+
+// Upload of the same lines to the diagnostics receiver, so logs reach the server without the Mac.
+// Off unless the build sets EXPO_PUBLIC_OBDIAG_URL and EXPO_PUBLIC_OBDIAG_TOKEN. A failed batch goes
+// back to the front of the buffer, and the buffer keeps only the newest lines while offline.
+const UPLOAD_URL = process.env.EXPO_PUBLIC_OBDIAG_URL;
+const UPLOAD_TOKEN = process.env.EXPO_PUBLIC_OBDIAG_TOKEN;
+const UPLOAD_EVERY_MS = 10000;
+const UPLOAD_RETRY_MAX_MS = 5 * 60 * 1000;
+const UPLOAD_MAX_LINES = 20000;
+const UPLOAD_BATCH_CHARS = 1024 * 1024;
+let uploadLines: string[] = [];
+let uploadTimer: ReturnType<typeof setTimeout> | null = null;
+let uploading = false;
+let uploadDelay = UPLOAD_EVERY_MS;
+
+function queueUpload(line: string) {
+  if (!UPLOAD_URL || !UPLOAD_TOKEN) return;
+  uploadLines.push(line);
+  if (uploadLines.length > UPLOAD_MAX_LINES) uploadLines = uploadLines.slice(-UPLOAD_MAX_LINES);
+  if (!uploadTimer && !uploading) uploadTimer = setTimeout(uploadDiag, uploadDelay);
+}
+
+export function uploadDiag() {
+  if (uploadTimer) clearTimeout(uploadTimer);
+  uploadTimer = null;
+  if (!UPLOAD_URL || !UPLOAD_TOKEN || uploading || uploadLines.length === 0) return;
+  let size = 0;
+  let count = 0;
+  while (
+    count < uploadLines.length &&
+    (count === 0 || size + (uploadLines[count]?.length ?? 0) <= UPLOAD_BATCH_CHARS)
+  ) {
+    size += uploadLines[count]?.length ?? 0;
+    count++;
+  }
+  const batch = uploadLines.slice(0, count);
+  uploadLines = uploadLines.slice(count);
+  uploading = true;
+  const settle = (sent: boolean) => {
+    uploading = false;
+    if (sent) uploadDelay = UPLOAD_EVERY_MS;
+    else {
+      uploadLines = [...batch, ...uploadLines].slice(-UPLOAD_MAX_LINES);
+      uploadDelay = Math.min(uploadDelay * 2, UPLOAD_RETRY_MAX_MS);
+    }
+    if (uploadLines.length > 0 && !uploadTimer) uploadTimer = setTimeout(uploadDiag, uploadDelay);
+  };
+  fetch(UPLOAD_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${UPLOAD_TOKEN}`, "Content-Type": "text/plain", "X-Obdiag-Device": "iphone" },
+    body: batch.join(""),
+  }).then(
+    (response) => settle(response.ok),
+    () => settle(false),
+  );
 }
 
 export function installDiagLog() {
@@ -108,7 +166,10 @@ export function installDiagLog() {
 
   AppState.addEventListener("change", (state) => {
     diag("appstate", state);
-    if (state !== "active") flushDiagFile();
+    if (state !== "active") {
+      flushDiagFile();
+      uploadDiag();
+    }
   });
   AppState.addEventListener("memoryWarning", () => diag("memory.warning"));
   Dimensions.addEventListener("change", () => diag("dimensions", Dimensions.get("window")));
@@ -158,7 +219,8 @@ function installNetworkDiag() {
     } as typeof xhr.open;
     xhr.send = function (this: typeof xhr, body?: Document | XMLHttpRequestBodyInit | null) {
       const info = this.__diag;
-      if (info) {
+      // The upload itself is not logged, or every batch would queue the next one.
+      if (info && !(UPLOAD_URL && info.url === cleanUrl(UPLOAD_URL))) {
         info.started = Date.now();
         this.addEventListener("loadend", () =>
           diag("net.http", { m: info.method, url: info.url, status: this.status, ms: Date.now() - info.started }),

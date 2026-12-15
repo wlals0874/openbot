@@ -55,7 +55,7 @@ import {
   WRAP_SAME,
 } from "../model/send-ghost-policy";
 import { ChatMotionTuningContext } from "./chat-motion-tuning";
-import { CHAT_LINE_BREAK } from "./chat-text-styles";
+import { CHAT_FIELD_LINE_BREAK } from "./chat-text-styles";
 import { type ListFrame, placeInList } from "./list-frame";
 
 // A sent message leaves the composer as a ghost of its own text: the text block takes the bubble
@@ -624,7 +624,7 @@ function FlyingGhost({
         >
           <Text
             className="font-sans"
-            lineBreakStrategyIOS={CHAT_LINE_BREAK}
+            lineBreakStrategyIOS={CHAT_FIELD_LINE_BREAK}
             style={{ fontSize: 16, lineHeight: 22, color: text.color }}
           >
             {text.text}

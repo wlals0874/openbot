@@ -1,9 +1,14 @@
 import { Platform, StyleSheet, type TextStyle } from "react-native";
 import { APP_FONT } from "@/shared/lib/app-font";
 
-// Every chat text breaks its lines by one rule, the composer's field and its hidden measure included: a sent
-// message then wraps in its bubble exactly as it did while typed.
+// Sent and received chat text breaks its lines by one rule. Bubbles fit their longest line, so a sent message
+// does not keep the breaks it had while typed.
 export const CHAT_LINE_BREAK = "standard" as const;
+
+// The composer's field, its hidden measure and the send ghost's copy of it break only where a line is full.
+// The standard rule also pulls a word down to avoid a short last line, so words jumped to the next line
+// while typing, well before the line was full.
+export const CHAT_FIELD_LINE_BREAK = "hangul-word" as const;
 
 export type ChatTextType = "body" | "body-sm" | "h4" | "h5";
 

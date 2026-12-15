@@ -90,7 +90,7 @@ import { composerAction } from "../model/voice-dictation";
 import type { VoicePalette } from "../model/voice-palette";
 import { attachmentTypeLabel, shareLocalAttachment, showFileFailure } from "./attachment-preview";
 import { AttachmentPreviewSheet } from "./attachment-preview-sheet";
-import { CHAT_LINE_BREAK } from "./chat-text-styles";
+import { CHAT_FIELD_LINE_BREAK } from "./chat-text-styles";
 import { ComposerAttachmentTile, localPreviewUri } from "./composer-attachment-tile";
 import type { ComposerContextMeter } from "./composer-context-ring";
 import { DictationMic, DictationStrip, LONG_PRESS_MS } from "./composer-dictation";
@@ -1073,7 +1073,7 @@ export const ChatComposer = memo(function ChatComposer({
               importantForAccessibility="no-hide-descendants"
               pointerEvents="none"
               className="font-sans"
-              lineBreakStrategyIOS={CHAT_LINE_BREAK}
+              lineBreakStrategyIOS={CHAT_FIELD_LINE_BREAK}
               style={{
                 position: "absolute",
                 left: FIELD_INSET,
@@ -1201,7 +1201,7 @@ export const ChatComposer = memo(function ChatComposer({
                       }
                       returnKeyType="default"
                       submitBehavior="newline"
-                      lineBreakStrategyIOS={CHAT_LINE_BREAK}
+                      lineBreakStrategyIOS={CHAT_FIELD_LINE_BREAK}
                       {...selectionColorProps(sendGhost?.caretHidden ? "transparent" : foreground)}
                       style={{
                         flex: 1,

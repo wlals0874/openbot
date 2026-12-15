@@ -76,6 +76,10 @@ export function ChatAttachmentView(props: ChatAttachmentProps) {
   const media = playable ? kind : null;
   if (chatVideo && media === "video")
     return <chatVideo.ChatVideoAttachment {...props} unknownRatio={props.videoRatio} />;
+  // A video being sent is drawn in the frame its sent copy takes, so the row keeps its size when that
+  // copy comes back from the host.
+  if (chatVideo && kind === "video" && attachment.id.startsWith("mobile-draft-attachment-"))
+    return <chatVideo.ChatSendingVideo {...props} unknownRatio={props.videoRatio} />;
   if (chatAudio && media === "audio") return <chatAudio.ChatAudioAttachment {...props} />;
   if (
     props.visual &&

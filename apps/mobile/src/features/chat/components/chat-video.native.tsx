@@ -28,6 +28,7 @@ import {
   rememberImageDimensions,
   showFileFailure,
 } from "./attachment-preview";
+import { UploadProgressCircle, useUploadReveal } from "./upload-progress";
 import { useListSettled } from "./use-list-settled";
 import { mediaFileErrorText, useMediaDownloadedBytes, useMediaFile } from "./use-media-file";
 import { VideoDownloadRing } from "./video-download-ring";
@@ -380,6 +381,82 @@ export function ChatVideoAttachment({
           onDismissed={() => setViewing(false)}
         />
       ) : null}
+    </View>
+  );
+}
+
+export function ChatSendingVideo({
+  attachment,
+  serverId,
+  alignment = "left",
+  upload,
+  unknownRatio = UNKNOWN_RATIO,
+}: {
+  attachment: AttachmentSummary;
+  serverId: string;
+  alignment?: "left" | "right";
+  upload?: number;
+  unknownRatio?: number;
+}) {
+  const { t } = useText();
+  const { width } = useWindowDimensions();
+  const settled = useListSettled();
+  const local = attachment.previewUrl?.startsWith("file://") ? attachment.previewUrl : null;
+  const { poster } = useVideoPoster(`${serverId}:${attachment.id}`, settled ? local : null);
+  const [posterLoaded, setPosterLoaded] = useState(false);
+  const { shownUpload } = useUploadReveal(upload);
+  const maxWidth = Math.min(MAX_FRAME_WIDTH, width - 80);
+  const known = knownImageDimensions(attachment.id);
+  const frame = attachmentFrame(known ?? poster?.thumbnail ?? null, maxWidth, unknownRatio);
+  const shown = useRef(Date.now());
+  useEffect(() => {
+    diag("media.sendingVideoFrame", {
+      id: attachment.id.slice(-8),
+      src: known ? "known" : poster ? "poster" : "unknown",
+      w: Math.round(frame.width),
+      h: Math.round(frame.height),
+      local: Boolean(local),
+      ms: Date.now() - shown.current,
+    });
+  }, [attachment.id, known, poster, frame.width, frame.height, local]);
+  return (
+    <View className={`max-w-full ${alignment === "right" ? "items-end" : "items-start"}`}>
+      <View
+        className="bg-control"
+        accessible
+        accessibilityRole="progressbar"
+        accessibilityLabel={t("mobile.chat.attachment.uploading", { name: attachment.name })}
+        accessibilityValue={upload !== undefined ? { min: 0, max: 100, now: Math.round(upload * 100) } : undefined}
+        style={{
+          width: frame.width,
+          height: frame.height,
+          maxWidth: "100%",
+          borderRadius: FRAME_RADIUS,
+          borderCurve: "continuous",
+          overflow: "hidden",
+        }}
+      >
+        <Skeleton isLoading={!posterLoaded} accessible={false} className="rounded-none" style={FILL} />
+        {poster ? (
+          <Image
+            source={poster.thumbnail}
+            contentFit="contain"
+            transition={220}
+            accessible={false}
+            style={FILL}
+            onLoad={() => setPosterLoaded(true)}
+          />
+        ) : null}
+        <View pointerEvents="none" className="items-center justify-center" style={FILL}>
+          <View className="size-14 items-center justify-center rounded-full bg-black/50">
+            {shownUpload !== undefined ? (
+              <UploadProgressCircle progress={shownUpload} />
+            ) : (
+              <ActivityIndicator color="white" />
+            )}
+          </View>
+        </View>
+      </View>
     </View>
   );
 }

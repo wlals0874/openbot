@@ -65,6 +65,8 @@ export function outboxChatMessage(
     replyToMessageId: message.replyToMessageId,
     attachments: message.files.map((file) => {
       const image = file.mimeType.startsWith("image/");
+      // A video is sent from its file, so its first frame can show while it uploads.
+      const local = image || file.mimeType.startsWith("video/") ? previewUri(file) : null;
       return {
         id: file.id,
         name: file.name,
@@ -72,7 +74,7 @@ export function outboxChatMessage(
         size: file.size,
         kind: image ? "image" : "file",
         previewKind: "none",
-        previewUrl: image ? previewUri(file) : null,
+        previewUrl: image || local?.startsWith("file://") ? local : null,
       };
     }),
   };

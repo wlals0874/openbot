@@ -99,9 +99,11 @@ import { CHAT_FOCUS_GAP, CHAT_ROW_GAP, type ChatMotion } from "@/features/chat/c
 import { useFoldScrollAnchor } from "@/features/chat/components/use-fold-scroll-anchor";
 import {
   ArrivalEntrancesContext,
+  ResumeArrivalContext,
   useArrivalEntrance,
   useMessageArrivals,
   useMessagesHeldWhileAway,
+  useResumeWindow,
 } from "@/features/chat/components/use-message-arrivals";
 import type { QuestionPromptController } from "@/features/chat/components/use-question-prompt";
 import { approvalTitle } from "@/features/chat/model/approval-text";
@@ -836,10 +838,14 @@ const MessageRow = memo(function MessageRow({
   // The lab duet: a reply grows out of its waiting row's pill, as in the chat. A bubble with no pill to
   // grow from pops out of its tail corner instead.
   const duet = useContext(ChatMotionTuningContext).duetWaiting;
+  // Decided on the first frame: a reply that arrives as the list catches up on return rises from the
+  // composer, without a bloom, pill or pop.
+  const resuming = useContext(ResumeArrivalContext);
+  const [caughtUp] = useState(() => resuming && entrance);
   const pillRef = useRef<ReplyPill | null | undefined>(undefined);
   if (pillRef.current === undefined && rises)
     pillRef.current =
-      tookOver.current && !reducedMotion && message.kind === "message"
+      tookOver.current && !caughtUp && !reducedMotion && message.kind === "message"
         ? replyPillFor(pills, message.speaker?.id, message.id)
         : null;
   const pill = pillRef.current ?? null;
@@ -1313,9 +1319,9 @@ const MessageRow = memo(function MessageRow({
   const shown = rises ? (
     <ComposerEmerge
       rise
-      bloom={tookOver.current}
+      bloom={tookOver.current && !caughtUp}
       morph={pill !== null}
-      pop={duet && pill === null ? (message.author === "agent" ? "left" : "right") : undefined}
+      pop={duet && pill === null && !caughtUp ? (message.author === "agent" ? "left" : "right") : undefined}
       delay={entrance ? delay : 0}
     >
       {rendered}
@@ -2015,6 +2021,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const animateActivity = isFocused && online;
   const animateMessages = animateActivity && appActive;
   const watchesArrivals = animateMessages && historyState === "ready" && !catchingUp;
+  const resuming = useResumeWindow(animateMessages, catchingUp);
   const conversationKey = JSON.stringify([target.serverId, target.kind, target.id, placeKey]);
   const messages = useMessagesHeldWhileAway(
     conversationKey,
@@ -3397,7 +3404,9 @@ export const ChatMessageList = memo(function ChatMessageList({
                                     <SendGhostContext value={sendGhost ?? null}>
                                       <ComposerEdgeContext value={composerEdge ?? null}>
                                         <ReplyPillsContext value={replyPills}>
-                                          <PreviewListContext value={listRef}>{list}</PreviewListContext>
+                                          <ResumeArrivalContext value={resuming}>
+                                            <PreviewListContext value={listRef}>{list}</PreviewListContext>
+                                          </ResumeArrivalContext>
                                         </ReplyPillsContext>
                                       </ComposerEdgeContext>
                                     </SendGhostContext>

@@ -169,3 +169,23 @@ export function useMessagesHeldWhileAway(
   }, [away, armed, watching]);
   return holding ? kept : messages;
 }
+
+// Replies that came in while the app was away land as the list catches up on return. Those rise from
+// the composer as plain arrivals: no waiting row or pill is left on screen for them to grow out of.
+const RESUME_SETTLE_MS = 2500;
+export const ResumeArrivalContext = createContext(false);
+
+export function useResumeWindow(present: boolean, catchingUp: boolean): boolean {
+  const [open, setOpen] = useState(false);
+  const wasPresent = useRef(present);
+  useEffect(() => {
+    if (present && !wasPresent.current) setOpen(true);
+    wasPresent.current = present;
+  }, [present]);
+  useEffect(() => {
+    if (!open || catchingUp) return;
+    const timer = setTimeout(() => setOpen(false), RESUME_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [open, catchingUp]);
+  return open || (present && !wasPresent.current);
+}

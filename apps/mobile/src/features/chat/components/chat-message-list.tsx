@@ -3341,10 +3341,11 @@ export const ChatMessageList = memo(function ChatMessageList({
     const lastUser = rows.findLastIndex((row) => row.kind === "message" && row.author === "user");
     const runStart = rows.findIndex((row, index) => index > lastUser && isReply(row));
     // A reply that grows in place adds no row, so the list is also told where this run of replies
-    // starts: it stops there once the run is taller than the room.
+    // starts: it stops there once the run is taller than the room. Replies caught up on return have
+    // no such place: the person may have read them elsewhere, so they are followed to the end.
     const guard: string[] = [];
     let lead: string | null = null;
-    if (watchesArrivals && !followsEnd) {
+    if (watchesArrivals && !followsEnd && resumedFrom === null) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
       const batchStart = batchStartId.current ? rows.findIndex((row) => row.id === batchStartId.current) : -1;
@@ -3380,9 +3381,8 @@ export const ChatMessageList = memo(function ChatMessageList({
       candidates: readFrom.length,
       resuming,
     });
-    // Replies caught up on return are followed even when the list was read from higher up: to the
-    // end, or to the first bubble when they are taller than the screen. A list touched since the app
-    // went away stays where the person put it.
+    // Replies caught up on return are followed to the end even when the list was read from higher
+    // up. A list touched since the app went away stays where the person put it.
     followArrival(firstNew.id, readFrom, resumedFrom);
   }, [
     rows,

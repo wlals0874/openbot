@@ -1889,8 +1889,8 @@ export function useChatMotion(
   // readFromIds are where reading may start, in order: the row with the New line when it is in the
   // batch, then the first bubble of replies that keep coming one after another. When the rows from
   // there are taller than the room, that row reaches the top and the list stops. Without one the
-  // list follows the end. Replies caught up on return are followed from wherever the list was left,
-  // so they land at the end or, when taller than the room, at their first bubble. `awayFrom` is when
+  // list follows the end. Replies caught up on return go to the end from wherever the list was left:
+  // which of them were read elsewhere can't be told, so none is a place to stop. `awayFrom` is when
   // the app went away; a list touched since, or still moving under the finger, is left alone.
   const followArrival = useCallback(
     (firstNewId: string, readFromIds: readonly string[], awayFrom: number | null = null) => {
@@ -1912,7 +1912,7 @@ export function useChatMotion(
       const pass: HeldArrival = {
         room: roomSerial.current,
         first: firstNewId,
-        readFrom: held ? arrivalCandidates(held.readFrom, readFromIds) : readFromIds,
+        readFrom: catchUp ? [] : held ? arrivalCandidates(held.readFrom, readFromIds) : readFromIds,
         epoch,
         frames: 0,
         retried: false,

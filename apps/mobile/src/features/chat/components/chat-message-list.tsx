@@ -477,10 +477,16 @@ function ChatBubble({
     opacity: sendRowHidden(revealed?.get(), flightId) ? 0 : 1,
   }));
   const register = ghost?.register;
+  // The ghost lays its copy of the words out in the room the row's words keep, so a bubble sized to its
+  // lines doesn't break them anew in the narrower copy (iOS can move a word down to spare a short last line).
+  const ghostRoom = fitWidth !== null ? roomWidth : null;
   useLayoutEffect(() => {
     if (!flightId || !register) return;
-    register({ id: flightId, children: snapshot.current });
-  }, [flightId, register, snapshot]);
+    register({
+      id: flightId,
+      children: ghostRoom === null ? snapshot.current : <View style={{ width: ghostRoom }}>{snapshot.current}</View>,
+    });
+  }, [flightId, register, snapshot, ghostRoom]);
   return (
     <Animated.View
       ref={morph.active ? morph.rootRef : targetRef}

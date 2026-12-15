@@ -288,6 +288,8 @@ const PREPEND_SETTLE_MS = 1000;
 const rowSizes = rowSizeMemory();
 // The remeasure summary is logged once rows have stopped changing for this long.
 const REMEASURE_REPORT_MS = 600;
+// How long a waiting row outlasts its send while the turn the send starts has not shown yet.
+const SENT_GAP_MS = 600;
 const NO_RESTORE_ASK = { asked: 0, restore: true, start: null, end: null, scroll: null };
 const DRAW_SCREENS = 1;
 const PRELOAD_ROWS = 16;
@@ -2886,6 +2888,21 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
   const showThinking = useThinkingDisplayPreference((state) => state.enabled);
   const tailUserIndex = messages.findLastIndex((message) => message.kind === "message" && message.author === "user");
+  // The server takes a send a moment before the turn it starts shows. The waiting row stays through
+  // that gap, instead of going and coming back with the list moving each time.
+  const [sentGap, setSentGap] = useState(false);
+  const [wasSending, setWasSending] = useState(sending);
+  if (sending !== wasSending) {
+    setWasSending(sending);
+    setSentGap(!sending);
+  }
+  useEffect(() => {
+    if (!sentGap) return;
+    const timer = setTimeout(() => setSentGap(false), SENT_GAP_MS);
+    return () => clearTimeout(timer);
+  }, [sentGap]);
+  const tailUser = messages[tailUserIndex];
+  const sendTaken = sentGap && !(tailUser?.kind === "message" && tailUser.status === "failed");
   const activitySpec = (activity?: MobileAgentActivity): ChatActivitySpec | null => {
     const latestThinking = messages.findLast(
       (message) => message.kind === "thinking" && message.turnId === (activity?.turnId ?? activeTurnId),
@@ -2958,7 +2975,17 @@ export const ChatMessageList = memo(function ChatMessageList({
       : target.kind === "agent"
         ? target
         : undefined;
-    if (!(activity || sending || awaitingTurn || activeTurnId || messages.some(isStreamingReply) || pendingReveal))
+    if (
+      !(
+        activity ||
+        sending ||
+        sendTaken ||
+        awaitingTurn ||
+        activeTurnId ||
+        messages.some(isStreamingReply) ||
+        pendingReveal
+      )
+    )
       return null;
     return {
       key: activity?.agentId ?? activityAgent?.id ?? target.id,

@@ -375,6 +375,23 @@ export function useChatMotion(
     [],
   );
 
+  // A send aims at where the list ends with the composer at its empty height, while it still shrinks
+  // from the sent text, so the push is one move instead of aiming past the end and coming back.
+  const composerEmpty = useRef(false);
+  const emptyComposer = useRef(0);
+  const sendComposer = useRef(0);
+  const endOffset = useCallback(() => {
+    const m = measurements.current;
+    const composer = sendComposer.current > 0 ? Math.min(m.composer, sendComposer.current) : m.composer;
+    return Math.max(
+      0,
+      m.content -
+        m.viewport +
+        composer +
+        keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
+    );
+  }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
+  const bareEnd = useCallback(() => measurements.current.content - measurements.current.viewport, []);
   useEffect(() => {
     if (!listPlaced || !ready || shown.current || catchUpWaited) return;
     if (catchUpStarted.current === null) catchUpStarted.current = Date.now();
@@ -396,6 +413,16 @@ export function useChatMotion(
     }
     const held = heldOpening.current;
     heldOpening.current = false;
+    const revealAtEnd = () => {
+      const list = listRef.current;
+      const scroll = list?.getState().scroll;
+      const landing = scroll === undefined ? null : openLanding(scroll, endOffset(), false, END_SLACK, bareEnd());
+      if (list && landing !== null) {
+        diag("chat.openLanding", { unread: false, scroll: Math.round(scroll ?? 0), end: Math.round(landing) });
+        void list.scrollToOffset({ offset: landing, animated: false });
+      }
+      reveal();
+    };
     if (held) {
       void (listRef.current?.scrollToEnd({ animated: false }) ?? Promise.resolve()).then(reveal, reveal);
       return;
@@ -416,16 +443,28 @@ export function useChatMotion(
       return steadyFrames >= STEADY_FRAMES && state.distanceFromEnd <= LANDED_DISTANCE;
     };
     if (landed()) {
-      reveal();
+      revealAtEnd();
       return;
     }
     let frame = requestAnimationFrame(function land() {
       if (shown.current) return;
-      if (landed()) reveal();
+      if (landed()) revealAtEnd();
       else frame = requestAnimationFrame(land);
     });
     return () => cancelAnimationFrame(frame);
-  }, [listPlaced, ready, holdOpening, hasRows, reveal, waitingCatchUp, catchUpWaited, catchingUp, drawWide]);
+  }, [
+    listPlaced,
+    ready,
+    holdOpening,
+    hasRows,
+    reveal,
+    waitingCatchUp,
+    catchUpWaited,
+    catchingUp,
+    drawWide,
+    endOffset,
+    bareEnd,
+  ]);
   useEffect(() => {
     if (historyVisible && hasRows) perfMarks.historyShown();
   }, [historyVisible, hasRows]);
@@ -609,22 +648,6 @@ export function useChatMotion(
   );
   const growth = useRef(false);
   const sendUntil = useRef(0);
-  // A send aims at where the list ends with the composer at its empty height, while it still shrinks
-  // from the sent text, so the push is one move instead of aiming past the end and coming back.
-  const composerEmpty = useRef(false);
-  const emptyComposer = useRef(0);
-  const sendComposer = useRef(0);
-  const endOffset = useCallback(() => {
-    const m = measurements.current;
-    const composer = sendComposer.current > 0 ? Math.min(m.composer, sendComposer.current) : m.composer;
-    return Math.max(
-      0,
-      m.content -
-        m.viewport +
-        composer +
-        keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset),
-    );
-  }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
   const setComposerEmpty = useCallback((empty: boolean) => {
     composerEmpty.current = empty;
   }, []);
@@ -1719,7 +1742,7 @@ export function useChatMotion(
         const list = listRef.current;
         const state = list?.getState();
         const end = endOffset();
-        const landing = state ? openLanding(state.scroll, end, unread, END_SLACK) : null;
+        const landing = state ? openLanding(state.scroll, end, unread, END_SLACK, bareEnd()) : null;
         if (list && state && landing !== null && queue.generation() === epoch) {
           diag("chat.openLanding", {
             unread,
@@ -1763,6 +1786,7 @@ export function useChatMotion(
       followFrom,
       setFollowing,
       endOffset,
+      bareEnd,
       setStopped,
       arrivalRetry,
     ],

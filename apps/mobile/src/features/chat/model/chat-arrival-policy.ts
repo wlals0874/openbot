@@ -133,9 +133,10 @@ export function arrivalReadFrom(
   return readFrom;
 }
 
-export function openLanding(scroll: number, end: number, unread: boolean, slack: number) {
+export function openLanding(scroll: number, end: number, unread: boolean, slack: number, bareEnd = Number.NaN) {
   if (!Number.isFinite(scroll) || !Number.isFinite(end)) return null;
   if (scroll > end + FIRST_LINE_TOLERANCE) return end;
+  if (Math.abs(scroll - bareEnd) <= FIRST_LINE_TOLERANCE && end - scroll > FIRST_LINE_TOLERANCE) return end;
   if (unread && scroll >= end - slack && Math.abs(end - scroll) > FIRST_LINE_TOLERANCE) return end;
   return null;
 }

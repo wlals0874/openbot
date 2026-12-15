@@ -78,7 +78,13 @@ import { useOpenMessageFile } from "./chat-file-actions";
 import { ChatMath } from "./chat-math";
 import { ChatMotionTuningContext } from "./chat-motion-tuning";
 import { useOpenTaggedTab } from "./chat-tag-actions";
-import { CHAT_CODE_STYLES, CHAT_HEADING_RAMP, CHAT_TEXT_STYLES, type ChatTextType } from "./chat-text-styles";
+import {
+  CHAT_CODE_STYLES,
+  CHAT_HEADING_RAMP,
+  CHAT_LINE_BREAK,
+  CHAT_TEXT_STYLES,
+  type ChatTextType,
+} from "./chat-text-styles";
 import { copyToClipboard } from "./use-copy-message";
 import { useHistoryShown } from "./use-history-shown";
 import { usePreviewReady } from "./use-list-settled";
@@ -266,7 +272,11 @@ function LinkFileReference({
   if (!open) {
     const text = inline(token.tokens, { ...presentation, agents: [] });
     return inRow ? (
-      <Text selectable={presentation.selectable} style={[CHAT_TEXT_STYLES[presentation.type], presentation.style]}>
+      <Text
+        selectable={presentation.selectable}
+        lineBreakStrategyIOS={CHAT_LINE_BREAK}
+        style={[CHAT_TEXT_STYLES[presentation.type], presentation.style]}
+      >
         {text}
       </Text>
     ) : (
@@ -707,6 +717,7 @@ function ListParagraph({ tokens, presentation }: { tokens: Token[]; presentation
             }
             return (
               <Text
+                lineBreakStrategyIOS={CHAT_LINE_BREAK}
                 key={offset}
                 selectable={presentation.selectable}
                 style={[
@@ -797,6 +808,7 @@ function MarkdownTable({
       style={{ width: (contentWidths[column] ?? TABLE_COLUMN_MIN_WIDTH) * grow }}
     >
       <Text
+        lineBreakStrategyIOS={CHAT_LINE_BREAK}
         selectable={presentation.selectable}
         style={[
           CHAT_TEXT_STYLES[presentation.type],
@@ -941,6 +953,7 @@ function ChatChart({
     >
       <View className="flex-row items-center gap-2">
         <Text
+          lineBreakStrategyIOS={CHAT_LINE_BREAK}
           selectable={presentation.selectable}
           style={[
             CHAT_TEXT_STYLES[presentation.type],
@@ -1139,6 +1152,7 @@ function paragraph(token: Tokens.Paragraph | Tokens.Text, presentation: TextPres
   const direction = textDirection(token.raw, presentation.direction);
   return (
     <Text
+      lineBreakStrategyIOS={CHAT_LINE_BREAK}
       selectable={presentation.selectable}
       style={[
         CHAT_TEXT_STYLES[presentation.type],
@@ -1182,6 +1196,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
     const level = heading.type === "h4" ? "h4" : "h5";
     return (
       <Text
+        lineBreakStrategyIOS={CHAT_LINE_BREAK}
         selectable={presentation.selectable}
         accessibilityRole="header"
         dynamicTypeRamp={CHAT_HEADING_RAMP[level]}
@@ -1263,6 +1278,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
           return (
             <View key={itemOffset} className="flex-row items-start gap-2" style={{ direction }}>
               <Text
+                lineBreakStrategyIOS={CHAT_LINE_BREAK}
                 style={[
                   CHAT_TEXT_STYLES[presentation.type],
                   presentation.style,
@@ -1282,6 +1298,7 @@ const MarkdownBlock = memo(function MarkdownBlock({
   if (token.type === "hr") return <View className="h-px bg-separator" />;
   return (
     <Text
+      lineBreakStrategyIOS={CHAT_LINE_BREAK}
       selectable={presentation.selectable}
       style={[CHAT_TEXT_STYLES[presentation.type], presentation.style, blockDirectionStyle(token.raw, presentation)]}
     >

@@ -1340,17 +1340,13 @@ const MessageRow = memo(function MessageRow({
     source?.kind === "message"
       ? mentionDraft(source.body).text || t("mobile.chat.reply.attachment")
       : t("mobile.chat.reply.unavailable");
+  // A sent bubble may be as wide as the list: the composer's card is, so the bubble's text is as wide as the
+  // field's and every line breaks where it did while typed.
   return (
     <View
       key={message.id}
       ref={selecting ? actions.selectionArea : undefined}
-      className={
-        message.author === "agent"
-          ? "max-w-full self-start gap-1"
-          : message.attachments?.length
-            ? "max-w-full self-end gap-1"
-            : "max-w-[92%] self-end gap-1"
-      }
+      className={message.author === "agent" ? "max-w-full self-start gap-1" : "max-w-full self-end gap-1"}
     >
       {message.replyToMessageId ? (
         <View className={`flex-row items-center gap-1 ${message.author === "user" ? "self-end" : "self-start"}`}>
@@ -1375,10 +1371,7 @@ const MessageRow = memo(function MessageRow({
           {withReactions}
         </ChatMessageGesture>
       ) : outbox ? (
-        <OutboxMessageMenu
-          status={outbox}
-          maxWidth={message.attachments?.length ? shared.listWidth : shared.listWidth * USER_BUBBLE_WIDTH}
-        >
+        <OutboxMessageMenu status={outbox} maxWidth={shared.listWidth}>
           {rendered}
         </OutboxMessageMenu>
       ) : (

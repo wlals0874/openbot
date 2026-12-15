@@ -1109,11 +1109,15 @@ const MessageRow = memo(function MessageRow({
   const gallery = message.kind === "message" ? files.filter(isStackImage) : [];
   const fileUpload = (attachment: AttachmentSummary) =>
     upload ? uploadProgressAt(files.indexOf(attachment), upload.completed, upload.current) : undefined;
-  // A lone photo or video holds its cancel button on its own frame. A line under it would leave the row
-  // as soon as the upload ended, and the row would shrink while the list rests on it.
+  // A lone photo or video, or a stack of photos, holds its cancel button on its own frame. A line under
+  // it would leave the row as soon as the upload ended, and the row would shrink while the list rests on it.
   const lone = files.length === 1 ? files[0] : undefined;
+  const framed =
+    lone !== undefined
+      ? isStackImage(lone) || lone.mimeType.startsWith("video/")
+      : files.length > 1 && gallery.length === files.length;
   const uploadCancel =
-    upload && lone && (isStackImage(lone) || lone.mimeType.startsWith("video/"))
+    upload && framed
       ? {
           cancel: upload.cancel,
           cancelling: upload.cancelling,
@@ -1331,6 +1335,7 @@ const MessageRow = memo(function MessageRow({
           <ChatImageGallery
             attachments={gallery}
             uploads={upload ? gallery.map(fileUpload) : undefined}
+            uploadCancel={uploadCancel}
             serverId={serverId}
             alignment={message.author === "user" ? "right" : "left"}
           />

@@ -40,7 +40,7 @@ import {
 import { rubberBandClamp } from "../model/image-viewer-geometry";
 import { rememberImageDimensions, thumbhashPlaceholder, useAttachmentFile } from "./attachment-preview";
 import { isViewableImage, useChatImageSource } from "./chat-image-viewer";
-import { UPLOAD_BLUR_RADIUS, useUploadReveal } from "./upload-progress";
+import { MediaUploadRing, UPLOAD_BLUR_RADIUS, type UploadCancel, useUploadReveal } from "./upload-progress";
 
 const TILE_RADIUS = 10;
 const CARD_WIDTH = 196;
@@ -60,11 +60,13 @@ interface StackMotion {
 export function ChatImageGallery({
   attachments,
   uploads,
+  uploadCancel,
   serverId,
   alignment,
 }: {
   attachments: readonly AttachmentSummary[];
   uploads?: readonly (number | undefined)[];
+  uploadCancel?: UploadCancel | undefined;
   serverId: string;
   alignment: "left" | "right";
 }) {
@@ -86,6 +88,11 @@ export function ChatImageGallery({
   const [front, setFront] = useState(0);
   const retries = useRef(new Map<number, () => boolean>());
   const sent = attachments.every(isViewableImage);
+  // One ring over the stack shows the whole send and holds its cancel button, so the row needs no line
+  // that leaves when the upload ends.
+  const { shownUpload: stackUpload } = useUploadReveal(
+    uploads ? uploads.reduce<number>((sum, upload) => sum + (upload ?? 1), 0) / Math.max(1, uploads.length) : undefined,
+  );
 
   function openSlot(slot: number) {
     const attachment = attachments[slot];
@@ -217,6 +224,13 @@ export function ChatImageGallery({
           ))}
         </View>
       </GestureDetector>
+      {/* Outside the stack's gestures, so a tap on the ring cancels instead of opening the photo. */}
+      <View
+        pointerEvents="box-none"
+        style={{ position: "absolute", left: SPREAD, top: LIFT, width: cardWidth, height: CARD_HEIGHT }}
+      >
+        <MediaUploadRing progress={stackUpload} cancel={uploadCancel} />
+      </View>
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ disabled: !sent }}

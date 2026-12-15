@@ -1,6 +1,6 @@
 import { useThemeColor } from "heroui-native/hooks";
 import { useEffect, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import Animated, {
   type CSSTransitionProperties,
   cubicBezier,
@@ -8,12 +8,14 @@ import Animated, {
   useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withTiming,
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
-import { Check } from "@/shared/ui/icons";
+import { Check, X } from "@/shared/ui/icons";
+import { FILL } from "../model/attachment-frame";
 
 const GLIDE = 180;
 const EASE_OUT = cubicBezier(0.23, 1, 0.32, 1);
@@ -104,6 +106,86 @@ export function UploadProgressCircle({ progress }: { progress: number }) {
       </Animated.View>
       <Animated.View style={{ opacity: done ? 1 : 0, transform: [{ scale: done ? 1 : 0.9 }], ...CROSSFADE }}>
         <Check size={16} color={String(accent)} />
+      </Animated.View>
+    </View>
+  );
+}
+
+const RING_SIZE = 44;
+const RING_STROKE = 2.5;
+const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2 - 3;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+// The arc always shows a sliver, so a send that waits for its first bytes already reads as started.
+const RING_START = 0.06;
+const RING_TURN_MS = 1400;
+const RING_FADE: CSSTransitionProperties = {
+  transitionProperty: ["opacity", "transform"],
+  transitionDuration: 260,
+  transitionTimingFunction: EASE_OUT,
+};
+
+export interface UploadCancel {
+  cancel: () => void;
+  cancelling: boolean;
+  label: string;
+}
+
+// The ring over a photo or video being sent. It turns on the UI thread, so it keeps moving while the app's
+// own thread is busy, and it holds the cancel button, so the row does not need a line of its own for it.
+export function MediaUploadRing({ progress, cancel }: { progress: number | undefined; cancel?: UploadCancel }) {
+  const reducedMotion = useReducedMotion();
+  const shown = progress !== undefined && progress < 1;
+  const value = useGlidingProgress(Math.max(RING_START, progress ?? 1));
+  const turn = useSharedValue(0);
+  useEffect(() => {
+    if (reducedMotion || !shown) return;
+    turn.set(0);
+    turn.set(withRepeat(withTiming(360, { duration: RING_TURN_MS, easing: Easing.linear }), -1));
+  }, [reducedMotion, shown, turn]);
+  const turnStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.get() - 90}deg` }] }));
+  const arcProps = useAnimatedProps(() => ({ strokeDashoffset: RING_LENGTH * (1 - value.get()) }));
+  return (
+    <View pointerEvents="box-none" className="items-center justify-center" style={FILL}>
+      <Animated.View
+        pointerEvents={shown ? "auto" : "none"}
+        style={{ opacity: shown ? 1 : 0, transform: [{ scale: shown || reducedMotion ? 1 : 0.85 }], ...RING_FADE }}
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={cancel?.label}
+          accessibilityState={{ disabled: !cancel || cancel.cancelling, busy: cancel?.cancelling }}
+          accessible={Boolean(cancel)}
+          disabled={!cancel || cancel.cancelling}
+          hitSlop={8}
+          onPress={cancel?.cancel}
+          className="items-center justify-center rounded-full bg-black/45"
+          style={{ width: RING_SIZE, height: RING_SIZE, opacity: cancel?.cancelling ? 0.5 : 1 }}
+        >
+          <Animated.View style={[{ position: "absolute" }, turnStyle]}>
+            <Svg width={RING_SIZE} height={RING_SIZE}>
+              <Circle
+                cx={RING_SIZE / 2}
+                cy={RING_SIZE / 2}
+                r={RING_RADIUS}
+                stroke="rgba(255,255,255,0.25)"
+                strokeWidth={RING_STROKE}
+                fill="none"
+              />
+              <AnimatedCircle
+                cx={RING_SIZE / 2}
+                cy={RING_SIZE / 2}
+                r={RING_RADIUS}
+                stroke="white"
+                strokeWidth={RING_STROKE}
+                strokeLinecap="round"
+                strokeDasharray={[RING_LENGTH, RING_LENGTH]}
+                fill="none"
+                animatedProps={arcProps}
+              />
+            </Svg>
+          </Animated.View>
+          {cancel ? <X size={16} color="white" /> : null}
+        </Pressable>
       </Animated.View>
     </View>
   );

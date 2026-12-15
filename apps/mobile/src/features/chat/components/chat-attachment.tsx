@@ -36,7 +36,13 @@ import {
 import { ChatCodePreview } from "./chat-code-preview";
 import { useChatImageSource } from "./chat-image-viewer";
 import { HtmlPage } from "./html-page";
-import { UPLOAD_BLUR_RADIUS, UploadProgressCircle, useUploadReveal } from "./upload-progress";
+import {
+  MediaUploadRing,
+  UPLOAD_BLUR_RADIUS,
+  type UploadCancel,
+  UploadProgressCircle,
+  useUploadReveal,
+} from "./upload-progress";
 import { useAttachmentPreview } from "./use-attachment-preview";
 import { useHistoryShown } from "./use-history-shown";
 import { useListSettled } from "./use-list-settled";
@@ -60,6 +66,7 @@ interface ChatAttachmentProps {
   tint?: AttachmentTint;
   visual?: { height?: number } | undefined;
   videoRatio?: number;
+  uploadCancel?: UploadCancel | undefined;
 }
 
 export interface AttachmentTint {
@@ -216,6 +223,7 @@ function ChatFileAttachment({
   serverId,
   alignment = "left",
   upload,
+  uploadCancel,
   playsAfterDownload = false,
 }: ChatAttachmentProps & {
   playsAfterDownload?: boolean;
@@ -377,6 +385,7 @@ function ChatFileAttachment({
               style={FILL}
             />
           ) : null}
+          <MediaUploadRing progress={shownUpload} cancel={uploadCancel} />
         </View>
         {failed ? (
           <Button

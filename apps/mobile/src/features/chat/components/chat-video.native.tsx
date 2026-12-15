@@ -29,7 +29,7 @@ import {
   rememberImageDimensions,
   showFileFailure,
 } from "./attachment-preview";
-import { UploadProgressCircle, useUploadReveal } from "./upload-progress";
+import { MediaUploadRing, type UploadCancel, useUploadReveal } from "./upload-progress";
 import { useListSettled } from "./use-list-settled";
 import { mediaFileErrorText, useMediaDownloadedBytes, useMediaFile } from "./use-media-file";
 import { VideoDownloadRing } from "./video-download-ring";
@@ -374,12 +374,14 @@ export function ChatSendingVideo({
   serverId,
   alignment = "left",
   upload,
+  uploadCancel,
   unknownRatio = UNKNOWN_RATIO,
 }: {
   attachment: AttachmentSummary;
   serverId: string;
   alignment?: "left" | "right";
   upload?: number;
+  uploadCancel?: UploadCancel | undefined;
   unknownRatio?: number;
 }) {
   const { t } = useText();
@@ -407,7 +409,7 @@ export function ChatSendingVideo({
     <View className={`max-w-full ${alignment === "right" ? "items-end" : "items-start"}`}>
       <View
         className="bg-control"
-        accessible
+        accessible={!uploadCancel}
         accessibilityRole="progressbar"
         accessibilityLabel={t("mobile.chat.attachment.uploading", { name: attachment.name })}
         accessibilityValue={upload !== undefined ? { min: 0, max: 100, now: Math.round(upload * 100) } : undefined}
@@ -431,15 +433,7 @@ export function ChatSendingVideo({
             onLoad={() => setPosterLoaded(true)}
           />
         ) : null}
-        <View pointerEvents="none" className="items-center justify-center" style={FILL}>
-          <View className="size-14 items-center justify-center rounded-full bg-black/50">
-            {shownUpload !== undefined ? (
-              <UploadProgressCircle progress={shownUpload} />
-            ) : (
-              <ActivityIndicator color="white" />
-            )}
-          </View>
-        </View>
+        <MediaUploadRing progress={shownUpload} cancel={uploadCancel} />
       </View>
     </View>
   );

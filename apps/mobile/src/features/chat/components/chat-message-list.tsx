@@ -1107,6 +1107,19 @@ const MessageRow = memo(function MessageRow({
   const gallery = message.kind === "message" ? files.filter(isStackImage) : [];
   const fileUpload = (attachment: AttachmentSummary) =>
     upload ? uploadProgressAt(files.indexOf(attachment), upload.completed, upload.current) : undefined;
+  // A lone photo or video holds its cancel button on its own frame. A line under it would leave the row
+  // as soon as the upload ended, and the row would shrink while the list rests on it.
+  const lone = files.length === 1 ? files[0] : undefined;
+  const uploadCancel =
+    upload && lone && (isStackImage(lone) || lone.mimeType.startsWith("video/"))
+      ? {
+          cancel: upload.cancel,
+          cancelling: upload.cancelling,
+          label: upload.cancelling
+            ? t("mobile.chat.upload.cancelling")
+            : t("mobile.chat.upload.cancel", { completed: upload.completed, total: files.length }),
+        }
+      : undefined;
   const markdownProps = {
     agents,
     body: fileBody,
@@ -1328,6 +1341,7 @@ const MessageRow = memo(function MessageRow({
               serverId={serverId}
               alignment={message.author === "user" ? "right" : "left"}
               upload={fileUpload(attachment)}
+              uploadCancel={uploadCancel}
               tint={shared.attachmentTint}
               visual={message.visual}
             />
@@ -1345,7 +1359,7 @@ const MessageRow = memo(function MessageRow({
             view
           );
         })}
-        {upload && upload.completed < (message.attachments?.length ?? 0) ? (
+        {upload && !uploadCancel && upload.completed < (message.attachments?.length ?? 0) ? (
           <Button variant="ghost" size="sm" className="self-end" isDisabled={upload.cancelling} onPress={upload.cancel}>
             <Button.Label>
               {upload.cancelling

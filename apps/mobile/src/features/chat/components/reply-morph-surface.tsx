@@ -65,6 +65,11 @@ const LINEAR = { easing: Easing.linear, reduceMotion: ReduceMotion.Never };
 const CLIP_CORNER = { borderCurve: "circular" } as const;
 const CLIPS = { overflow: "hidden" } as const;
 const NO_SIZE = { width: 0, height: 0 };
+// A leaving row is put out this many frames after its surface is placed: in the frame itself the
+// surface was not drawn yet on the phone, and the chat showed no pill for that frame.
+const HIDE_AFTER_FRAMES = 2;
+// The duet pill's own word swap: the words going rise out by this much and the words coming rise in.
+const WORDS_RISE = 6;
 
 type Start = MorphStart & { pillWidth: number };
 type Clip = { radius: number; shifts: MorphShift[] };
@@ -105,6 +110,7 @@ export function useReplyMorph(
   // The bubble's size now. A reply can get more words while its surface grows.
   const box = useSharedValue<MorphSize | null>(null);
   const resolved = useSharedValue(!pill);
+  const hideIn = useSharedValue(0);
   const tries = useSharedValue(0);
   const shownWidth = useSharedValue(-1);
   const shownHeight = useSharedValue(-1);
@@ -128,6 +134,11 @@ export function useReplyMorph(
       "worklet";
       const bubble = measure(rootRef);
       if (resolved.get()) {
+        const waiting = hideIn.get();
+        if (waiting > 0) {
+          hideIn.set(waiting - 1);
+          if (waiting === 1) hide?.set(1);
+        }
         const kept = box.get();
         const sized = bubble && bubble.width > 0 && bubble.height > 0;
         if (sized && (kept?.width !== bubble.width || kept?.height !== bubble.height)) {
@@ -169,7 +180,10 @@ export function useReplyMorph(
         : null;
       if (from && grown) start.set({ ...grown, pillWidth: from.width });
       // A row that leaves is put out in the frame its surface takes over, so only one pill shows.
-      if (hide && !standing) hide.set(grown ? 1 : withTiming(1, { ...LINEAR, duration: REDUCED_FADE_MS }));
+      if (hide && !standing) {
+        if (grown) hideIn.set(HIDE_AFTER_FRAMES);
+        else hide.set(withTiming(1, { ...LINEAR, duration: REDUCED_FADE_MS }));
+      }
       // The top is logged as measured, so a row above that moved still shows.
       if (measuredFrom && placed && bubble)
         scheduleOnRN(
@@ -255,8 +269,10 @@ export function useReplyMorph(
   }));
   const status = useAnimatedStyle(() => {
     const from = start.get();
+    const shown = from ? morphLabelOpacity(progress.get()) : 0;
     return {
-      opacity: from ? morphLabelOpacity(progress.get()) : 0,
+      opacity: shown,
+      transform: [{ translateY: look ? -WORDS_RISE * (1 - shown) : 0 }],
       width: from
         ? Math.max(0, from.pillWidth - (look ? look.labelX + look.labelRight : 2 * (STATUS_PILL.paddingX + 1)))
         : 0,
@@ -302,7 +318,8 @@ export function useReplyMorph(
       </>
     ) : null;
   const active = pill !== null || trails;
-  const words = { progress, start, box, shownWidth, shownHeight, radius, pillRadius, clips: active };
+  const rise = look ? WORDS_RISE : 0;
+  const words = { progress, start, box, shownWidth, shownHeight, radius, pillRadius, rise, clips: active };
   return { active, morphing: active && morphing, rootRef, surface, fill, words, label };
 }
 
@@ -320,7 +337,7 @@ export function ReplyMorphWords({
   // The bubble's padding. The layers have the bubble's own size, so its words are padded in here.
   className?: string;
 }>) {
-  const { progress, start, box, shownWidth, shownHeight, radius, pillRadius, clips } = morph;
+  const { progress, start, box, shownWidth, shownHeight, radius, pillRadius, rise, clips } = morph;
   const scale = PixelRatio.get();
   const firstLine = FIRST_LINE_PADDING + FIRST_LINE_TEXT * useFontScale();
   const clip = useDerivedValue<Clip>(() => {
@@ -336,9 +353,11 @@ export function ReplyMorphWords({
     const from = start.get();
     const shift = clip.get().shifts[4];
     const now = shownSize(shownWidth.get(), shownHeight.get()) ?? box.get() ?? from ?? NO_SIZE;
+    const opacity = morphWordsOpacity(from, now, progress.get(), firstLine);
+    // Out of a pill, the words rise into place as they come in, as the pill's own words did.
     return {
-      opacity: morphWordsOpacity(from, now, progress.get(), firstLine),
-      transform: [{ translateX: shift?.x ?? 0 }, { translateY: shift?.y ?? 0 }],
+      opacity,
+      transform: [{ translateX: shift?.x ?? 0 }, { translateY: (shift?.y ?? 0) + (from ? rise * (1 - opacity) : 0) }],
     };
   });
   return (

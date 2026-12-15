@@ -1861,6 +1861,18 @@ function sameRowAgents(kept: readonly MobileAgent[], next: readonly MobileAgent[
 }
 
 const ListHeaderContext = createContext<ReactNode>(null);
+const ROOM_FOLD = { duration: CHAT_MOTION.replyAppear, easing: CHAT_EASE_OUT, reduceMotion: ReduceMotion.System };
+
+// The room of a row that left at once, folding away.
+function FoldingRoom({ height }: { height: number }) {
+  const room = useSharedValue(height);
+  useEffect(() => {
+    room.set(withTiming(0, ROOM_FOLD));
+  }, [room]);
+  const style = useAnimatedStyle(() => ({ height: room.get() }));
+  return <Animated.View pointerEvents="none" style={style} />;
+}
+
 const ListFooterContext = createContext<ReactNode>(null);
 
 function ChatListHeader() {
@@ -2984,6 +2996,17 @@ export const ChatMessageList = memo(function ChatMessageList({
   const thinkingSpacer = roomHeld && thinkingRoom > 0 && visibleActivityRows.length === 0;
   const oneThinkingRow =
     visibleActivityRows.length === 1 && !visibleActivityRows[0]?.leaving && !visibleActivityRows[0]?.gone;
+  // A row that goes away at once, without a reply taking it over (a stop, a send that changes its row),
+  // gives its room back over a short fold, so the end of the list doesn't drop by the row in one frame.
+  const [hadThinkingRow, setHadThinkingRow] = useState(false);
+  const [foldedRoom, setFoldedRoom] = useState({ height: 0, serial: 0 });
+  if (oneThinkingRow !== hadThinkingRow) {
+    setHadThinkingRow(oneThinkingRow);
+    if (!oneThinkingRow && visibleActivityRows.length === 0 && !thinkingSpacer && thinkingRoom > 0)
+      setFoldedRoom((kept) => ({ height: thinkingRoom, serial: kept.serial + 1 }));
+  }
+  if (foldedRoom.height > 0 && (visibleActivityRows.length > 0 || thinkingSpacer))
+    setFoldedRoom((kept) => ({ ...kept, height: 0 }));
   useEffect(
     () =>
       diag("chat.activityRows", {
@@ -3471,6 +3494,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         onLayout={oneThinkingRow ? ({ nativeEvent }) => setThinkingRoom(nativeEvent.layout.height) : undefined}
       >
         {thinkingSpacer ? <View style={{ height: thinkingRoom }} /> : null}
+        {foldedRoom.height > 0 ? <FoldingRoom key={foldedRoom.serial} height={foldedRoom.height} /> : null}
         <ComposerHold off={visibleActivityRows.some((spec) => spec.leaving || spec.gone)}>
           {visibleActivityRows.map((spec) => (
             <ComposerEmerge

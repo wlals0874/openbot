@@ -3,7 +3,7 @@ import type { ChatMessage } from "@/features/chat/model/chat-messages";
 import type { MobileText } from "@/shared/lib/text";
 import { useText } from "@/shared/lib/text";
 import { Bookmark } from "@/shared/ui/icons";
-import { ACTIVITY_ICON_SIZE, ChatActivityLine, useActivityColors } from "./chat-activity-line";
+import { ACTIVITY_ICON_SIZE, ACTIVITY_ICON_STROKE, ChatActivityLine, useActivityColors } from "./chat-activity-line";
 
 type MemoryChangesMessage = Extract<ChatMessage, { kind: "memory-changes" }>;
 
@@ -33,7 +33,7 @@ export function ChatMemoryChanges({
   const summary = memoryChangesSummary(message.changes, text);
   return (
     <ChatActivityLine
-      icon={<Bookmark size={ACTIVITY_ICON_SIZE} color={colors.muted} />}
+      icon={<Bookmark size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />}
       label={summary}
       accessibilityLabel={summary}
       onPress={onOpen ? () => onOpen(message.id) : undefined}

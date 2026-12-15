@@ -2,7 +2,7 @@ import type { ColorValue } from "react-native";
 import { type MobileText, useText } from "@/shared/lib/text";
 import { Brain } from "@/shared/ui/icons";
 import type { TurnStepsSummary } from "../model/turn-thinking";
-import { ACTIVITY_ICON_SIZE, ActivityLineIn, ChatActivityLine } from "./chat-activity-line";
+import { ACTIVITY_ICON_SIZE, ACTIVITY_ICON_STROKE, ActivityLineIn, ChatActivityLine } from "./chat-activity-line";
 
 export function turnDuration(seconds: number, { t, format }: Pick<MobileText, "t" | "format">): string {
   const total = Math.max(0, Math.round(seconds));
@@ -30,7 +30,7 @@ export function ChatTurnStepsRow({
   return (
     <ActivityLineIn fade={fade}>
       <ChatActivityLine
-        icon={<Brain size={ACTIVITY_ICON_SIZE} color={muted} />}
+        icon={<Brain size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={muted} />}
         label={duration === null ? steps : text.t("mobile.chat.thinking.titleDone", { duration })}
         meta={duration === null ? undefined : steps}
         accessibilityLabel={duration === null ? steps : text.t("mobile.chat.thinking.summary", { duration, steps })}

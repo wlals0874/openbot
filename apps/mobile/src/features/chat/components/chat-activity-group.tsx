@@ -10,6 +10,7 @@ import { useText } from "@/shared/lib/text";
 import { CircleX, Layers } from "@/shared/ui/icons";
 import {
   ACTIVITY_ICON_SIZE,
+  ACTIVITY_ICON_STROKE,
   ActivityLineIn,
   ChatActivityLine,
   ExpandChevron,
@@ -64,9 +65,9 @@ export function ChatActivityGroup({
         <ChatActivityLine
           icon={
             failedRun ? (
-              <CircleX size={ACTIVITY_ICON_SIZE} color={colors.danger} />
+              <CircleX size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.danger} />
             ) : (
-              <Layers size={ACTIVITY_ICON_SIZE} color={colors.muted} />
+              <Layers size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />
             )
           }
           label={agentCount > 0 ? t("mobile.chat.activityGroup.group", { items }) : items}

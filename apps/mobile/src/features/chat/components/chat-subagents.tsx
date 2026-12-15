@@ -23,7 +23,7 @@ import {
 import { haptics } from "@/shared/lib/haptics";
 import { useText } from "@/shared/lib/text";
 import { ChevronRight, CircleCheck, CircleX, GitFork, LoaderCircle, Minus, X } from "@/shared/ui/icons";
-import { ACTIVITY_ICON_SIZE, ChatActivityLine, useActivityColors } from "./chat-activity-line";
+import { ACTIVITY_ICON_SIZE, ACTIVITY_ICON_STROKE, ChatActivityLine, useActivityColors } from "./chat-activity-line";
 
 type SubagentsMessage = Extract<ChatMessage, { kind: "subagents" }>;
 
@@ -215,9 +215,9 @@ export function ChatSubagents({
     running > 0 ? (
       <Spinner color={colors.running} size={ACTIVITY_ICON_SIZE} />
     ) : failed > 0 ? (
-      <CircleX size={ACTIVITY_ICON_SIZE} color={colors.danger} />
+      <CircleX size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.danger} />
     ) : (
-      <GitFork size={ACTIVITY_ICON_SIZE} color={colors.muted} />
+      <GitFork size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />
     );
   return (
     <ChatActivityLine

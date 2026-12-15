@@ -26,6 +26,7 @@ import {
 } from "@/shared/ui/icons";
 import {
   ACTIVITY_ICON_SIZE,
+  ACTIVITY_ICON_STROKE,
   type ActivityColors,
   ChatActivityLine,
   ExpandChevron,
@@ -79,7 +80,7 @@ function markerColor(event: RoutineMarkerEvent, colors: ActivityColors) {
 function MarkerIcon({ event, colors }: { event: RoutineMarkerEvent; colors: ActivityColors }) {
   if (event === "running") return <Spinner color={colors.running} size={ACTIVITY_ICON_SIZE} />;
   const Icon = ROUTINE_MARKER_ICONS[event];
-  return <Icon size={ACTIVITY_ICON_SIZE} color={markerColor(event, colors)} />;
+  return <Icon size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={markerColor(event, colors)} />;
 }
 
 export const RoutineOpenContext = createContext<((routineId: string) => void) | null>(null);

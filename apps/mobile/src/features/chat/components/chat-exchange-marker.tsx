@@ -21,6 +21,7 @@ import {
 } from "@/shared/ui/icons";
 import {
   ACTIVITY_ICON_SIZE,
+  ACTIVITY_ICON_STROKE,
   CHEVRON_SIZE,
   ChatActivityLine,
   ExpandChevron,
@@ -83,7 +84,7 @@ export function ChatExchangeMarker({
       : t("mobile.chat.exchange.continuingWith")
     : exchangeLabel(message.exchange, t);
   const Icon = routing ? (message.event.action === "assigned" ? UserCheck : Forward) : exchangeIcon(message.exchange);
-  const icon = <Icon size={ACTIVITY_ICON_SIZE} color={colors.muted} />;
+  const icon = <Icon size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />;
   const ids = routing ? [message.event.agentId] : exchangeAgentIds(message.exchange);
   const participants = ids.map((id) => {
     const legacyName = routing && message.event.agentId === null ? message.event.agentName : null;
@@ -147,7 +148,7 @@ export function ChatExchangeGroup({ group, agents, agentsById }: MarkerContext &
   return (
     <View>
       <ChatActivityLine
-        icon={<MessagesSquare size={ACTIVITY_ICON_SIZE} color={colors.muted} />}
+        icon={<MessagesSquare size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />}
         label={label}
         name={agentsLabel}
         nameIcon={<AgentStack agents={participants} />}
@@ -214,7 +215,14 @@ function AgentLine({
           name={name}
           nameIcon={nameIcon}
           accessibilityLabel={accessibilityLabel}
-          trailing={<ChevronRight size={CHEVRON_SIZE} color={colors.dim} style={MIRROR_IN_RTL} />}
+          trailing={
+            <ChevronRight
+              size={CHEVRON_SIZE}
+              strokeWidth={ACTIVITY_ICON_STROKE}
+              color={colors.dim}
+              style={MIRROR_IN_RTL}
+            />
+          }
         />
       </ChatLinkPressable>
     </Link>

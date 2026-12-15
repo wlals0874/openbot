@@ -28,7 +28,13 @@ import {
 } from "@/shared/ui/icons";
 import { REDUCED_FADE_IN, ROW_IN, ROW_ORIGIN, ROW_SWAP_IN, ROW_SWAP_OUT } from "../model/chat-motion-tokens";
 import { compactionClock, compactionProgress } from "../model/compaction-progress";
-import { ACTIVITY_ICON_SIZE, type ActivityColors, ChatActivityLine, useActivityColors } from "./chat-activity-line";
+import {
+  ACTIVITY_ICON_SIZE,
+  ACTIVITY_ICON_STROKE,
+  type ActivityColors,
+  ChatActivityLine,
+  useActivityColors,
+} from "./chat-activity-line";
 import { ChatAgentNotice } from "./chat-agent-notice";
 import { openLinkUrl } from "./chat-markdown";
 import { Spinner } from "./chat-subagents";
@@ -63,7 +69,7 @@ export function SkillEventRow({ message }: { message: SkillRow }) {
   const agents = message.agentCount > 1 ? t("mobile.chat.skill.agentCount", { count: message.agentCount }) : null;
   return (
     <ChatActivityLine
-      icon={<Puzzle size={ACTIVITY_ICON_SIZE} color={colors.muted} />}
+      icon={<Puzzle size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />}
       label={label}
       name={message.skillName}
       {...(agents ? { meta: agents } : {})}
@@ -100,9 +106,10 @@ const SITE_LABELS = {
 function SiteIcon({ status }: { status: SiteRow["status"] }) {
   const colors = useActivityColors();
   if (status === "running") return <Spinner color={colors.running} size={ACTIVITY_ICON_SIZE} />;
-  if (status === "failed") return <CircleX size={ACTIVITY_ICON_SIZE} color={colors.danger} />;
+  if (status === "failed")
+    return <CircleX size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.danger} />;
   const Icon = status === "succeeded" ? Globe : CirclePause;
-  return <Icon size={ACTIVITY_ICON_SIZE} color={colors.muted} />;
+  return <Icon size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />;
 }
 
 export function SiteEventRow({ message }: { message: SiteRow }) {
@@ -134,8 +141,9 @@ const CACHE_EXPIRY_COMPACTION_LABELS = {
 
 function CompactionIcon({ status, colors }: { status: CompactionMarker["status"]; colors: ActivityColors }) {
   if (status === "running") return <Spinner color={colors.running} size={ACTIVITY_ICON_SIZE} />;
-  if (status === "failed") return <TriangleAlert size={ACTIVITY_ICON_SIZE} color={colors.danger} />;
-  return <CircleCheck size={ACTIVITY_ICON_SIZE} color={colors.muted} />;
+  if (status === "failed")
+    return <TriangleAlert size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.danger} />;
+  return <CircleCheck size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.muted} />;
 }
 
 // While compaction runs, its share ticks this often, and the line eases to each new share.
@@ -309,7 +317,7 @@ function InfoNoticeRow({ message }: { message: NoticeRow }) {
   const Icon = NOTICE_ICONS[message.notice];
   const content = (
     <>
-      <Icon size={ACTIVITY_ICON_SIZE} color={color} style={{ marginTop: 2 }} />
+      <Icon size={ACTIVITY_ICON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={color} style={{ marginTop: 2 }} />
       <Typography.Paragraph type="body-xs" numberOfLines={6} className="shrink" style={{ color }}>
         {text}
       </Typography.Paragraph>

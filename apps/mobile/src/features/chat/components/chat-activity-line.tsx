@@ -11,6 +11,8 @@ import { REDUCED_FADE_IN, ROW_IN, ROW_ORIGIN } from "../model/chat-motion-tokens
 
 export const ACTIVITY_ICON_SIZE = 14;
 export const CHEVRON_SIZE = 12;
+// Line icons sit beside small muted text, so they draw a finer stroke than the icons' 1.5 default.
+export const ACTIVITY_ICON_STROKE = 1.1;
 const PRESS_EASING = cubicBezier(0.23, 1, 0.32, 1);
 export function ActivityLineIn({ fade, children }: { fade: boolean; children: ReactNode }) {
   const reducedMotion = useReducedMotion();
@@ -106,7 +108,15 @@ export function ChatActivityLine({
           {`· ${meta}`}
         </Typography.Paragraph>
       ) : null}
-      {trailing ?? (onPress ? <ChevronRight size={CHEVRON_SIZE} color={colors.dim} style={MIRROR_IN_RTL} /> : null)}
+      {trailing ??
+        (onPress ? (
+          <ChevronRight
+            size={CHEVRON_SIZE}
+            strokeWidth={ACTIVITY_ICON_STROKE}
+            color={colors.dim}
+            style={MIRROR_IN_RTL}
+          />
+        ) : null)}
     </>
   );
   if (!onPress)
@@ -161,7 +171,7 @@ export function ExpandChevron({ open }: { open: boolean }) {
         transitionTimingFunction: PRESS_EASING,
       }}
     >
-      <ChevronDown size={CHEVRON_SIZE} color={colors.dim} />
+      <ChevronDown size={CHEVRON_SIZE} strokeWidth={ACTIVITY_ICON_STROKE} color={colors.dim} />
     </Animated.View>
   );
 }

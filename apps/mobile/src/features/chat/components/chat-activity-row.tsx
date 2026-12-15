@@ -84,7 +84,15 @@ const LABEL_OUT = FadeOut.duration(ACTIVITY_SWAP_MS).easing(CHAT_EASE_OUT).reduc
 // (ChatBubble): the words and their colour are read on the JS side, the place on the UI runtime,
 // across the page and down the list's content. Both are named by the chat, the speaker and the task
 // the row stood for (reply-pill), so neither is ever read as another task's.
-export type ReplyPill = PillOffer & { label: string; color: ColorValue; look?: PillLook };
+// A row that stays (its task goes on) offers its surface as standing: a short update grows out of it
+// and is `handed` it once read, and the row then stands for a fresh surface below that update.
+export type ReplyPill = PillOffer & {
+  label: string;
+  color: ColorValue;
+  look?: PillLook;
+  standing: boolean;
+  handed?: (token: string) => void;
+};
 // How a surface other than the status pill is drawn, so its reply grows out of what was on screen:
 // its corner, where its words sit across its height, and whether it has an outline.
 export type PillLook = { radius: number; labelX: number; labelRight: number; height: number; outlined: boolean };
@@ -117,15 +125,19 @@ export function useReplyPills(ownKey: string, room: string): ReplyPills {
   return useMemo(() => ({ ...offers, slots, ownKey, issue }), [offers, slots, ownKey, issue]);
 }
 
-// The status surface a reply takes over from: its own speaker's row, leaving now and not yet taken.
-// Another agent's row is never a reply's to take, and of several replies only the first to ask has it.
+// The status surface a reply takes over from: its own speaker's row, not yet taken. Another agent's
+// row is never a reply's to take, and of several replies only the first to ask has it. An update
+// within the task (`standingOnly`) never takes the surface of a row that is leaving for its reply.
 export function replyPillFor(
   pills: ReplyPills | null,
   speakerId: string | undefined,
   claimant: string,
+  standingOnly = false,
 ): ReplyPill | null {
   if (!REPLY_SURFACE_MORPH || !pills) return null;
-  return claimPill(pills.entries, speakerId ?? pills.ownKey, claimant, Date.now());
+  const key = speakerId ?? pills.ownKey;
+  if (standingOnly && !pills.entries.get(key)?.standing) return null;
+  return claimPill(pills.entries, key, claimant, Date.now());
 }
 
 // The duet's line icon for each kind of step; a plain working step keeps the dot.
@@ -248,16 +260,33 @@ export function ChatActivityRow({
       }, PILL_KEEP_MS);
     };
   }, [slots, key, token]);
-  // The reply that takes over is still folded when the row starts to leave: the surface is placed
-  // now, before that reply unfolds and pushes the row down.
+  // An update that grew out of the surface has read its place: the row, still waiting, stands for a
+  // new task number, so its next reply finds a fresh place below that update rather than one taken.
+  const shownToken = useRef(token);
   useLayoutEffect(() => {
-    if (!entries || !leaving || !token) return;
+    shownToken.current = token;
+  }, [token]);
+  const handed = useCallback(
+    (from: string) => {
+      if (!issue || from !== shownToken.current) return;
+      const serial = issue();
+      setTask((kept) => (kept && !kept.leaving ? { ...kept, serial } : kept));
+    },
+    [issue],
+  );
+  // The reply that takes over is still folded when the row starts to leave: the surface is placed
+  // now, before that reply unfolds and pushes the row down. While the task goes on the surface is
+  // offered as standing, for an update that comes in on its way.
+  useLayoutEffect(() => {
+    if (!entries || !token) return;
     const pill = offerPill(entries, {
       key,
       token,
       label,
       color: duet ? muted : foreground,
       look: duet ? DUET_PILL_LOOK : undefined,
+      standing: !leaving,
+      handed,
       taken: false,
       claimant: null,
       until: null,
@@ -267,7 +296,7 @@ export function ChatActivityRow({
       retirePill(pill, Date.now(), PILL_KEEP_MS);
       setTimeout(() => expirePill(entries, key, token, Date.now()), PILL_KEEP_MS);
     };
-  }, [entries, leaving, key, token, label, foreground, muted, duet, place]);
+  }, [entries, leaving, key, token, label, foreground, muted, duet, place, handed]);
   return (
     <Animated.View
       // The duet's row grows out of the dot that flies in, so it doesn't fade in as a whole.

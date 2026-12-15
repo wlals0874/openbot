@@ -848,11 +848,14 @@ const MessageRow = memo(function MessageRow({
   // place. It waits a beat, so with the end of a reply it comes up after the reply's last change
   // rather than in the same frame.
   const [memoryRises] = useState(() => message.kind === "memory-changes" && entrance && !reducedMotion);
+  // A short update the agent sends on its way (a progress bubble) shows whole, with no wait for a first
+  // word. It grows out of the waiting row too, which stays below it while the task goes on.
+  const update = message.kind === "message" && message.author === "agent" && !!message.progress && entrance;
   const pillRef = useRef<ReplyPill | null | undefined>(undefined);
   if (pillRef.current === undefined && rises)
     pillRef.current =
-      tookOver.current && !caughtUp && !reducedMotion && message.kind === "message"
-        ? replyPillFor(pills, message.speaker?.id, message.id)
+      (tookOver.current || update) && !caughtUp && !reducedMotion && message.kind === "message"
+        ? replyPillFor(pills, message.speaker?.id, message.id, !tookOver.current)
         : null;
   const pill = pillRef.current ?? null;
   const bubble = message.kind === "message" && !outbox && !message.streaming && !waiting ? message : null;

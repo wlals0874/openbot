@@ -53,8 +53,8 @@ const MEASURE_FRAMES = 4;
 
 // Where the pill stood from the bubble's corner when the reply took over, and whether it grew from it.
 // A pill measured before something above moved shows here as an offset.
-function logMorphFrom(left: number, top: number, grown: boolean) {
-  diag("chat.morphFrom", { left, top, grown });
+function logMorphFrom(left: number, top: number, grown: boolean, standing: boolean) {
+  diag("chat.morphFrom", { left, top, grown, standing });
 }
 // The bubble's top padding and one line of its text, at the default type size: the room its first
 // line needs.
@@ -114,6 +114,11 @@ export function useReplyMorph(
   const finish = useCallback(() => {
     setMorphing(false);
   }, []);
+  // A row that stays is told once its place has been read, so it can offer a fresh one.
+  const standing = pill?.standing ?? false;
+  const handOver = useCallback(() => {
+    if (pill?.standing) pill.handed?.(pill.token);
+  }, [pill]);
   const rest = useCallback(() => {
     watchRef.current?.setActive(false);
   }, []);
@@ -153,6 +158,7 @@ export function useReplyMorph(
       resolved.set(true);
       // The place is handed over, or given up on: nothing reads it again.
       if (slots && key && token) slots.set(closePillSlot(slots.get(), key, token));
+      if (key) scheduleOnRN(handOver);
       const grown = ready
         ? morphFrom(from, { x: bubble.pageX, y: placed.contentY, width: bubble.width, height: bubble.height })
         : null;
@@ -163,6 +169,7 @@ export function useReplyMorph(
           Math.round(from.x - bubble.pageX),
           Math.round(from.y - placed.contentY),
           grown !== null,
+          standing,
         );
       if (bubble && bubble.width > 0 && bubble.height > 0) {
         box.set({ width: bubble.width, height: bubble.height });
@@ -194,9 +201,10 @@ export function useReplyMorph(
     const timer = setTimeout(() => {
       progress.set(1);
       finish();
+      handOver();
     }, morphMs * 3);
     return () => clearTimeout(timer);
-  }, [pill, progress, finish, morphMs]);
+  }, [pill, progress, finish, handOver, morphMs]);
   const surface = useAnimatedStyle(() => {
     const from = start.get();
     const p = progress.get();

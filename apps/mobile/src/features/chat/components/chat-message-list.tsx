@@ -3316,6 +3316,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     // A reply that grows in place adds no row, so the list is also told where this run of replies
     // starts: it stops there once the run is taller than the room.
     const guard: string[] = [];
+    let lead: string | null = null;
     if (watchesArrivals && !followsEnd) {
       if (unreadLineRowId && rows.findIndex((row) => row.id === unreadLineRowId) > lastUser)
         guard.push(unreadLineRowId);
@@ -3323,8 +3324,9 @@ export const ChatMessageList = memo(function ChatMessageList({
       const start = batchStart > lastUser && batchStart > runStart ? batchStart : runStart;
       const run = start >= 0 ? rows[start] : undefined;
       if (run && (PROTECT_SINGLE_LONG_REPLY || rows.slice(start + 1).some(isReply))) guard.push(run.id);
+      if (start >= 0 && start === lastUser + 1) lead = rows[lastUser]?.id ?? null;
     }
-    guardReading(guard);
+    guardReading(guard, lead);
     if (!previousId || !watchesArrivals || !historyVisible || followsEnd) return;
     const previousIndex = rows.findLastIndex((row) => row.id === previousId);
     const firstNew = previousIndex >= 0 ? rows[previousIndex + 1] : undefined;

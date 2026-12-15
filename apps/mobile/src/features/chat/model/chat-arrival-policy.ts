@@ -101,6 +101,14 @@ export function arrivalStop(
   return Math.max(0, over.limit, scroll);
 }
 
+export const LEAD_ROOM_SHARE = 1 / 3;
+
+export function stopWithLead(stop: number, leadTop: number, header: number, gap: number, scroll: number, room: number) {
+  const lifted = leadTop - header - gap;
+  if (!Number.isFinite(lifted) || lifted >= stop || stop - lifted > room * LEAD_ROOM_SHARE) return stop;
+  return Math.max(0, lifted, scroll);
+}
+
 // A list held at a first line keeps that line under the header while its rows are measured again
 // (cards and words that take their size late). The line is the one placed nearest the held stop.
 // Null when the stop still stands where it is.

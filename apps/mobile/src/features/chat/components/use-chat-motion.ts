@@ -34,6 +34,7 @@ import {
   readingCandidates,
   stopHidesEnd,
   stopHolds,
+  stopWithLead,
 } from "../model/chat-arrival-policy";
 import { type ArrivalRecheck, arrivalRecheckStep } from "../model/chat-arrival-recheck";
 import {
@@ -266,6 +267,7 @@ export function useChatMotion(
   // The rows reading may start from while replies arrive and grow, in order. The list follows the end
   // only until what came since the first of them is taller than the room.
   const readGuard = useRef<readonly string[]>([]);
+  const readLead = useRef<string | null>(null);
   // The guard the person left behind by going to the latest message: it no longer stops the list.
   const guardReleased = useRef<readonly string[]>([]);
   // An arrival that stopped on rows not yet measured is read once more when they are.
@@ -971,31 +973,43 @@ export function useChatMotion(
   const replyUnfolds = useCallback(() => {
     sendUntil.current = Math.max(sendUntil.current, Date.now() + REPLY_UNFOLD_MS);
   }, []);
-  const guardReading = useCallback((ids: readonly string[]) => {
+  const guardReading = useCallback((ids: readonly string[], lead: string | null = null) => {
     readGuard.current = ids;
+    readLead.current = lead;
   }, []);
-  const readingFirsts = useCallback(
-    (ids: readonly string[]) => {
+  const rowTop = useCallback(
+    (key: string) => {
       const list = listRef.current;
       const state = list?.getState();
-      const from = readingCandidates(ids, guardReleased.current);
-      if (!list || !state || !from.length) return null;
-      const firsts = from.map((key) => {
-        const at = state.indexByKey(key);
-        if (at === undefined) return Number.NaN;
-        const anchor = list.anchorVisibleContent({ key, hold: false });
-        return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
-      });
-      return { firsts, scroll: state.scroll };
+      const at = state?.indexByKey(key);
+      if (!list || !state || at === undefined) return Number.NaN;
+      const anchor = list.anchorVisibleContent({ key, hold: false });
+      return anchor ? state.scroll - anchor.offset : state.positionAtIndex(at) + header;
     },
     [header],
   );
+  const readingFirsts = useCallback(
+    (ids: readonly string[]) => {
+      const state = listRef.current?.getState();
+      const from = readingCandidates(ids, guardReleased.current);
+      if (!state || !from.length) return null;
+      return { firsts: from.map(rowTop), scroll: state.scroll };
+    },
+    [rowTop],
+  );
+  const leadTop = useCallback(() => (readLead.current ? rowTop(readLead.current) : Number.NaN), [rowTop]);
+  const arrivalRoom = useCallback(() => {
+    const m = measurements.current;
+    return m.viewport - m.composer - keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
+  }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
   const readingStop = useCallback(
     (end: number, ids: readonly string[] = readGuard.current, allowance = 0) => {
       const read = readingFirsts(ids);
-      return read ? arrivalStop(end, read.firsts, header, CHAT_FOCUS_GAP, read.scroll, allowance) : null;
+      const stop = read ? arrivalStop(end, read.firsts, header, CHAT_FOCUS_GAP, read.scroll, allowance) : null;
+      if (!read || stop === null) return stop;
+      return stopWithLead(stop, leadTop(), header, CHAT_FOCUS_GAP, read.scroll, arrivalRoom());
     },
-    [header, readingFirsts],
+    [header, readingFirsts, leadTop, arrivalRoom],
   );
   const readingOverflow = useCallback(
     (end: number, ids: readonly string[]) => {
@@ -1005,10 +1019,6 @@ export function useChatMotion(
     },
     [header, readingFirsts],
   );
-  const arrivalRoom = useCallback(() => {
-    const m = measurements.current;
-    return m.viewport - m.composer - keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
-  }, [keyboardDismissed, keyboardHeight, keyboardOffset]);
   const batchEnd = useCallback(
     (first: number, sizes: readonly (number | undefined)[], measured: boolean, room: number) =>
       measured && sizes.length >= 3
@@ -1116,7 +1126,9 @@ export function useChatMotion(
       if (held !== null && stopHolds(stoppedAtFirst.current, followLatest.current)) {
         const free = !interrupted.get() && !dragging.get() && !momentum.get();
         const read = free ? readingFirsts(readGuard.current) : null;
-        const again = read ? heldStopAgain(held, read.firsts, header, CHAT_FOCUS_GAP, endOffset()) : null;
+        const again = read
+          ? heldStopAgain(held, [...read.firsts, leadTop()], header, CHAT_FOCUS_GAP, endOffset())
+          : null;
         if (again !== null) {
           diag("chat.arrival", { mode: "stop-again", from: Math.round(held), target: Math.round(again) });
           stopReading(again);
@@ -1152,6 +1164,7 @@ export function useChatMotion(
       dragging,
       momentum,
       header,
+      leadTop,
     ],
   );
   const composerSettle = useRef<ReturnType<typeof setTimeout> | null>(null);

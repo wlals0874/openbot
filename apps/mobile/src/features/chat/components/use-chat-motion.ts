@@ -655,8 +655,9 @@ export function useChatMotion(
     },
     [dropThinkingReserve],
   );
+  // Only a first guess: the room a joining row really adds is read from the content as it joins.
   const measureThinking = useCallback((height: number) => {
-    if (height > 0) thinkingRoom.current = height;
+    if (height > 0 && thinkingRoom.current === 0) thinkingRoom.current = height;
   }, []);
   useEffect(
     () => () => {
@@ -1123,8 +1124,12 @@ export function useChatMotion(
       const previous = measurements.current.content;
       measurements.current.content = height;
       content.set(height);
-      // The thinking row the send reserved room for is in the content now.
-      if (height > previous && !thinkingWaits.current && thinkingReserve.current > 0) dropThinkingReserve();
+      // The thinking row the send reserved room for is in the content now, and what it added is the room
+      // the next one reserves.
+      if (height > previous && !thinkingWaits.current && thinkingReserve.current > 0) {
+        thinkingRoom.current = height - previous;
+        dropThinkingReserve();
+      }
       // A drag that ended near the end made the list follow again: the stop is over.
       if (stoppedAtFirst.current && followLatest.current) setStopped(false);
       if (!shown.current || pending.current || arrivalFrame.current !== null) return;
